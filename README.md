@@ -10,3 +10,5 @@ A single-GPU laboratory for training and serving decoder-only language models. T
 ## Engineering rules
 
 Keep data out of Git. Record the corpus digest, architecture, split, seed, step and optimizer state. Keep the evaluation suffix out of tokenizer fitting. Treat nonfinite results as failures. Compare performance only on controlled machines. A successful local run does not certify a production deployment.
+
+3. Build the CUDA runtime. Allocate one buddy pool per process, reuse blocks on one ordered stream, and attach reverse operations to a tensor tape. The decoder uses RoPE, grouped-query causal attention, RMSNorm and SwiGLU. The first allocation smoke test constructed 31,328 parameters on the RTX 4050.
