@@ -39,3 +39,7 @@ Use a fresh RUN path for a fresh experiment. Config fields are width, query head
 
 10. Compile the Go control plane with go build -o build/gateway ./control-plane. Run go test ./... and launch build/gateway from the repository root. The gateway binds to 127.0.0.1:8787. Use python3 tests/lifecycle.py against an isolated instance to train two examples, deploy INT8 then INT4, check SSE versus non-streaming output, reject an unregistered model and roll back. This changes the local active release.
 11. The registry lives under runs/registry. One gateway holds a file lock. A priority FIFO queue dispatches one CUDA training child, preempts lower priorities, and retries failed jobs up to three attempts. Heartbeats use NVIDIA telemetry every three seconds. A single warm inference child accepts one sequence at a time with eight queued slots. A failed candidate leaves the previous process active. Manual promotion tests validation loss (at most 4.5 and at most 0.12 worse than FP32), an eight-token probe (500 ms) and live persistent tensor bytes (64 MiB). These are demo thresholds.
+
+12. Build the React and TypeScript console with make ui (Node 22 and npm). Start build/gateway and open http://127.0.0.1:8787. Select New run, choose a licensed UTF-8 file or the sample, then Open on a ready run and Evaluate & deploy. The Playground sends real completions. Hover over the chart to inspect checkpoints. Telemetry comes from nvidia-smi and /metrics.
+
+![Local workspace with two trained versions](docs/dashboard.png)
