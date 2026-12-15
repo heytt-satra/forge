@@ -31,7 +31,9 @@ int main(int argc, char **argv) try {
   if (!training) {
     if (!h.step)
       throw runtime_error("missing model");
-    return decode(model, op, valid);
+    model.quantize(getenv("FORGE_BITS") ? stoi(getenv("FORGE_BITS")) : 32);
+    if (op != "eval")
+      return decode(model, op, valid);
   }
   int T = c.context;
   Pinned host(T + 1);
@@ -48,6 +50,14 @@ int main(int argc, char **argv) try {
     return loss;
   };
   cout << setprecision(9);
+  if (op == "eval") {
+    int samples = min(16, int((valid.size() - 1) / T));
+    double loss = 0;
+    for (int i = 0; i < samples; i++)
+      loss += batch(valid, i * T, false) / samples;
+    cout << loss << " " << pool.used << endl;
+    return 0;
+  }
   if (op == "dump") {
     float loss = batch(train, 0, true);
     transfer(dir + "probe.bin", h, model, true, true);

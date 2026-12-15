@@ -1,11 +1,13 @@
 #pragma once
 #include "../cuda/ops.cuh"
+#include "../cuda/precision.cuh"
 #include "pool.cuh"
 #include <functional>
 namespace forge {
 struct Tensor {
   int rows, cols;
-  std::shared_ptr<float> data, grad;
+  std::shared_ptr<float> data, grad, scales;
+  int bits = 32;
   float *x() const { return data.get(); }
   float *g() const { return grad.get(); }
   int n() const { return rows * cols; }
@@ -47,6 +49,17 @@ struct Tape {
       throw std::invalid_argument("gemm shape");
     int m = a.rows, k = a.cols, n = w.cols;
     auto y = make(m, n);
+    if (w.bits != 32) {
+      if (training)
+        throw std::logic_error("quantized tensors require inference mode");
+      if (w.bits == 8)
+        w8_gemm<<<blocks(m * n), 256>>>(a.x(), (signed char *)w.x(),
+                                        w.scales.get(), y.x(), m, k, n);
+      else
+        w4_gemm<<<blocks(m * n), 256>>>(a.x(), (unsigned char *)w.x(),
+                                        w.scales.get(), y.x(), m, k, n);
+      return y;
+    }
     dim3 b(16, 16);
     gemm<false, false, false><<<dim3((n + 15) / 16, (m + 15) / 16), b>>>(
         a.x(), w.x(), y.x(), m, k, n);

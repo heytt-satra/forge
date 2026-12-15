@@ -69,6 +69,30 @@ struct Decoder {
     param(1, d, true);
     param(d, c.vocab);
   }
+  void quantize(int bits) {
+    if (bits == 32)
+      return;
+    if (bits != 4 && bits != 8)
+      throw std::invalid_argument("bits");
+    for (size_t i = 1; i < w.size(); i++) {
+      auto &a = w[i];
+      if (a.rows == 1)
+        continue;
+      auto packed = pool.get((a.n() * bits + 31) / 32);
+      a.scales = pool.get(a.cols);
+      channel_scale<<<a.cols, 32>>>(a.x(), a.scales.get(), a.rows, a.cols,
+                                    bits == 8 ? 127 : 7);
+      if (bits == 8)
+        pack8<<<blocks(a.n()), 256>>>(a.x(), (signed char *)packed.get(),
+                                      a.scales.get(), a.n(), a.cols);
+      else
+        pack4<<<blocks((a.n() + 1) / 2), 256>>>(a.x(),
+                                                (unsigned char *)packed.get(),
+                                                a.scales.get(), a.n(), a.cols);
+      a.data = packed;
+      a.bits = bits;
+    }
+  }
   Tensor forward(Tape &t, int *ids, int len, int start = 0,
                  Cache *cache = nullptr) {
     if (start < 0 || len < 1 || len > c.context - start || (start && !cache) ||

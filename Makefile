@@ -21,3 +21,16 @@ sanitize: build/forge prepare
 	compute-sanitizer --tool memcheck --error-exitcode 9 ./build/forge dump $(RUN)
 
 .PHONY: prepare train check sanitize
+
+primitives:
+	mkdir -p build
+	$(NVCC) $(FLAGS) tests/primitives.cu -o build/primitives
+	./build/primitives
+
+bench:
+	mkdir -p build
+	$(NVCC) $(FLAGS) benchmarks/gemm.cu -lcublas -o build/bench
+	./build/bench > build/timing.csv
+	python3 benchmarks/compare.py build/timing.csv $(BASELINE)
+
+.PHONY: primitives bench
