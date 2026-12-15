@@ -34,3 +34,11 @@ bench:
 	python3 benchmarks/compare.py build/timing.csv $(BASELINE)
 
 .PHONY: primitives bench
+
+gateway: build/forge
+	go build -o build/gateway ./control-plane
+ui:
+	cd dashboard && npm ci && npm run build
+serve: gateway ui
+	./build/gateway
+.PHONY: gateway ui serve
