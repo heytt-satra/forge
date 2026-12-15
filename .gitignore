@@ -1,0 +1,16 @@
+/build/
+/runs/
+*.tmp
+.env
+__pycache__/
+node_modules/
+dist/
+.terraform/
+*.tfstate*
+*.tfvars
+*.prof
+*.ncu-rep
+*.nsys-rep
+*.log
+*.key
+*.pem
