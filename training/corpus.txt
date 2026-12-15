@@ -1,0 +1,46 @@
+// Forge teaching corpus. Original examples dedicated to the public domain under CC0 1.0.
+int clamp(int x, int lo, int hi) {
+    if (x < lo) return lo;
+    if (x > hi) return hi;
+    return x;
+}
+int sum(const int *x, int n) {
+    int total = 0;
+    for (int i = 0; i < n; ++i) total += x[i];
+    return total;
+}
+int max_value(const int *x, int n) {
+    int result = x[0];
+    for (int i = 1; i < n; ++i) if (x[i] > result) result = x[i];
+    return result;
+}
+A pipe connects the standard output of one process to the standard input of another.
+A file descriptor identifies an open file in a process. Close the descriptor after use.
+A read can return fewer bytes than requested. Check the result before advancing the offset.
+A write can return fewer bytes than requested. Check the result before advancing the offset.
+The kernel schedules a runnable thread on an available CPU. A blocked thread waits for an event.
+The kernel accounts for anonymous memory and file-backed pages separately.
+A GPU stream orders work. Record an event after a copy and wait for the event before consuming data.
+A GPU warp executes a group of threads. A reduction combines the values in the group.
+int count_positive(const int *x, int n) {
+    int total = 0;
+    for (int i = 0; i < n; ++i) if (x[i] > 0) ++total;
+    return total;
+}
+int count_negative(const int *x, int n) {
+    int total = 0;
+    for (int i = 0; i < n; ++i) if (x[i] < 0) ++total;
+    return total;
+}
+int min_value(const int *x, int n) {
+    int result = x[0];
+    for (int i = 1; i < n; ++i) if (x[i] < result) result = x[i];
+    return result;
+}
+A file descriptor belongs to a process. A thread can share the open files of its process.
+A read may block until data becomes available. Check the result before using the buffer.
+int count_zero(const int *x, int n) {
+    int total = 0;
+    for (int i = 0; i < n; ++i) if (x[i] == 0) ++total;
+    return total;
+}
