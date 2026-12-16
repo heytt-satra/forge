@@ -96,7 +96,7 @@ The 33 CUDA kernel definitions include standalone experiments. The FP32 register
 | Validation | PyTorch CPU, NumPy, Compute Sanitizer, CUDA events, cuBLAS, Go race detector, PyYAML |
 | Operations | Docker, Compose, Kubernetes TrainingJob controller, Helm, Terraform, opt-in self-hosted GitHub Actions, Prometheus text metrics and alert rules |
 
-No paid cloud resources are needed or provisioned. The native control plane starts on loopback. Do not expose it to untrusted clients. Production multi-tenant security, distributed data parallelism and a managed external MLOps stack remain open work.
+No paid cloud resources are needed or provisioned. The native control plane starts on loopback. Do not expose it to untrusted clients. Production multi-tenant security, multi-host training and a managed external MLOps stack remain open work.
 
 ## Step-by-step build journal
 
@@ -139,3 +139,7 @@ No paid cloud resources are needed or provisioned. The native control plane star
 18. The [126M BF16 experiment](benchmarks/4050-126m-512.jsonl) ran 512 steps at context 256 on the same pinned code split. Its final validation loss was 3.68637 versus 3.58079 for the 12.84M model. The smaller model stays deployed. To reproduce, copy the code run's two token files and manifest to a new directory, write `768 24 8 2048 20 320 256 512 1 0.00015 42` to config and run `FORGE_MB=4096 FORGE_PRECISION=bf16 FORGE_RECOMPUTE=1 build/forge train DIR 512 64`. Allow 3 GiB for checkpoint replacement.
 
 19. Decode variable-length batches with an eight-token page table per sequence. Each tick admits waiting requests by priority, shares full immutable prompt pages, drops cancelled sequences and emits one token for each active slot. The cache evicts least-recently-used unreferenced pages. Run `MEMCHECK=1 python3 tests/paged.py runs/tiny` to compare against the original decoder. All three precision modes matched across 210 randomized batches and passed memcheck. The [four-client replay](benchmarks/4050-paged.json) recorded 1,340 generated tokens/s and 29.9 ms p95 versus 557 and 69.1 ms in the earlier session. These are laptop measurements taken at different times.
+
+20. Split a batch across local CUDA workers with `make prepare RUN=runs/ring` and `python3 distributed/launch.py runs/ring --world 2 --devices 0`. The accumulation count is global and must be at least the worker count. Each rank owns a distinct subsequence of microbatches. A Linux shared-memory ring performs reduce-scatter and all-gather with futex barriers. Rank zero broadcasts the clipping norm and writes checkpoints. On rank failure, the launcher stops the remaining children, creates a new shared mapping and restores the last committed step. Use `--kill-once` in a fresh test run to exercise recovery.
+
+    The two- and three-process tests on a single 4050 agreed with single-process weights and moments to within 1.2e-7 absolute error over 30 steps. This host-staged collective needs four bytes per parameter per worker in /dev/shm plus a small header. Separate GPU indices can be supplied as a comma-separated list. Physical multi-GPU and NCCL comparisons remain unverified.

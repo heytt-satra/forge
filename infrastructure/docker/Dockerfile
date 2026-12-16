@@ -18,6 +18,7 @@ WORKDIR /src
 COPY Makefile ./
 COPY cuda ./cuda
 COPY runtime ./runtime
+COPY distributed ./distributed
 COPY models ./models
 COPY training ./training
 COPY inference ./inference

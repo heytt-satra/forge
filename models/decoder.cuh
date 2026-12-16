@@ -1,4 +1,5 @@
 #pragma once
+#include "../distributed/ring.cuh"
 #include "../runtime/tensor.cuh"
 #include <filesystem>
 #include <fstream>
@@ -156,13 +157,15 @@ struct Decoder {
         a.zero();
     return !overflow;
   }
-  float optimize(int step, float lr) {
+  float optimize(int step, float lr, Ring *ring = nullptr) {
     auto s = pool.get(1);
     CU(cudaMemsetAsync(s.get(), 0, 4));
     for (auto &a : w)
       sum_squares<<<blocks(a.n()), 256>>>(s.get(), a.g(), a.n());
     float norm;
     CU(cudaMemcpy(&norm, s.get(), 4, cudaMemcpyDeviceToHost));
+    if (ring)
+      ring->broadcast(norm);
     norm = sqrtf(norm);
     if (!std::isfinite(norm))
       throw std::runtime_error("nonfinite gradient");

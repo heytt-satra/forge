@@ -33,3 +33,7 @@
 !infrastructure/
 !infrastructure/operator/
 !infrastructure/operator/*.py
+
+!distributed/
+!distributed/*.cuh
+!distributed/*.py

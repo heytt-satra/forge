@@ -91,17 +91,19 @@ int main(int argc, char **argv) try {
     cout << loss << endl;
     return 0;
   }
+  Ring ring(model.count, h.accum);
   int stop = argc > 3 ? min(stoi(argv[3]), h.total) : h.total;
   int interval = argc > 4 ? max(1, stoi(argv[4])) : 25;
   auto start = chrono::steady_clock::now();
   int first = h.step, retries = 0;
   for (int step = h.step + 1; step <= stop; step++) {
     float loss = 0;
-    for (int j = 0; j < h.accum; j++) {
+    for (int j = ring.rank; j < h.accum; j += ring.world) {
       mt19937 rng(h.seed + uint32_t(step - 1) * h.accum + j);
       size_t offset = rng() % (train.size() - T);
       loss += batch(train, offset, true) / h.accum;
     }
+    ring.reduce(model.w, loss);
     if (h.scale != 0 && !model.finite_gradients(max(1.f, h.scale))) {
       if (h.scale <= 1)
         throw runtime_error("nonfinite gradient at minimum scale");
@@ -114,9 +116,9 @@ int main(int argc, char **argv) try {
       h.scale = min(65536.f, h.scale * 2);
     float lr =
         h.rate * (.55f + .45f * cosf(3.14159265f * (step - 1) / h.total));
-    float norm = model.optimize(step, lr);
+    float norm = model.optimize(step, lr, &ring);
     h.step = step;
-    if (step == 1 || step % interval == 0 || step == stop) {
+    if (ring.rank == 0 && (step == 1 || step % interval == 0 || step == stop)) {
       double val = 0;
       int samples = min(16, int((valid.size() - 1) / T));
       for (int j = 0; j < samples; j++)
@@ -136,6 +138,7 @@ int main(int argc, char **argv) try {
            << ",\"peak_bytes\":" << pool.peak
            << ",\"fragmentation\":" << pool.fragmentation() << "}" << endl;
     }
+    ring.sync();
   }
   CU(cudaDeviceSynchronize());
   return 0;
