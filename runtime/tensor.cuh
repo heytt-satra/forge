@@ -20,6 +20,7 @@ struct Tape {
   bool training;
   Precision precision = Precision::FP32;
   float loss_scale = 1;
+  Layout layout;
   std::vector<std::function<void()>> nodes;
   Tape(Pool &p, bool train) : pool(p), training(train) {}
   Tensor make(int m, int n) {
@@ -117,8 +118,8 @@ struct Tape {
   }
   Tensor rope(Tensor a, int d, int offset) {
     auto y = make(a.rows, a.cols);
-    rotate<false>
-        <<<blocks(a.n() / 2), 256>>>(y.x(), a.x(), a.n(), a.cols, d, offset);
+    rotate<false><<<blocks(a.n() / 2), 256>>>(y.x(), a.x(), a.n(), a.cols, d,
+                                              offset, layout.positions);
     if (training)
       nodes.emplace_back([=] {
         rotate<true>
@@ -131,14 +132,17 @@ struct Tape {
     int d = q.cols / H, heads = q.rows * H;
     auto y = make(q.rows, q.cols);
     auto stats = pool.get(heads);
-    if (keys) {
+    if (layout.positions) {
+      cache_write<<<blocks(k.n()), 256>>>(layout, k.x(), v.x(), keys, values,
+                                          k.n(), k.cols);
+    } else if (keys) {
       CU(cudaMemcpyAsync(keys + start * k.cols, k.x(), k.n() * 4,
                          cudaMemcpyDeviceToDevice));
       CU(cudaMemcpyAsync(values + start * v.cols, v.x(), v.n() * 4,
                          cudaMemcpyDeviceToDevice));
     }
     attend<<<heads, 32>>>(y.x(), stats.get(), q.x(), keys ? keys : k.x(),
-                          values ? values : v.x(), H, G, d, start);
+                          values ? values : v.x(), H, G, d, start, layout);
     if (training)
       nodes.emplace_back([=] {
         attend_back<<<heads, 32>>>(q.g(), k.g(), v.g(), q.x(), k.x(), v.x(),

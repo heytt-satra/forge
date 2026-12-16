@@ -48,7 +48,7 @@ if os.getenv('FORGE_CHAOS_CONTAINER'):
     call('/api/canary/'+b+'?bits=4',b'')
     subprocess.run(['docker','exec',os.environ['FORGE_CHAOS_CONTAINER'],'python3','-c',"""
 import os,sys,signal,pathlib
-expected=[b'build/forge',b'serve',('runs/registry/'+sys.argv[1]).encode()]
+expected=[b'build/forge',b'paged',('runs/registry/'+sys.argv[1]).encode()]
 matches=[]
 for path in pathlib.Path('/proc').glob('[0-9]*/cmdline'):
     try:

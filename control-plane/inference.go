@@ -33,10 +33,12 @@ type Release struct {
 
 var release atomic.Pointer[Release]
 var deployLock sync.Mutex
-var slots = make(chan struct{}, 9)
+var slots = make(chan struct{}, 16)
 var exclusive = make(chan struct{}, 1)
 
 type Backend struct {
+	decoderQueue
+	prefixHits int64
 	*exec.Cmd
 	in     io.WriteCloser
 	out    *bufio.Scanner
@@ -48,8 +50,15 @@ var active *Backend
 
 func (b *Backend) close() {
 	if b != nil {
+		b.leases.Wait()
+		if b.pending != nil {
+			close(b.pending)
+		}
 		b.in.Close()
 		b.Process.Kill()
+		if b.done != nil {
+			<-b.done
+		}
 		b.Wait()
 	}
 }
@@ -79,7 +88,7 @@ func launch(v Version) (*Backend, error) {
 	if e != nil || json.Unmarshal(data, &m) != nil {
 		return nil, errors.New("manifest")
 	}
-	b := &Backend{Cmd: child(context.Background(), "build/forge", "serve", path), merges: m.Merges}
+	b := &Backend{Cmd: child(context.Background(), "build/forge", "paged", path), merges: m.Merges}
 	for i := 0; i < 256; i++ {
 		b.dict = append(b.dict, string([]byte{byte(i)}))
 	}
@@ -109,30 +118,10 @@ func launch(v Version) (*Backend, error) {
 		b.close()
 		return nil, errors.New("CUDA model load failed")
 	}
+	b.pending = make(chan *work, 16)
+	b.done = make(chan struct{})
+	go b.schedule()
 	return b, nil
-}
-func (b *Backend) generate(ctx context.Context, ids []int, n, k, seed int, emit func(string)) error {
-	stop := context.AfterFunc(ctx, func() { b.Process.Kill() })
-	defer stop()
-	var line strings.Builder
-	fmt.Fprintf(&line, "%d %d %d %d", n, k, seed, len(b.dict))
-	for _, id := range ids {
-		fmt.Fprintf(&line, " %d", id)
-	}
-	if _, e := fmt.Fprintln(b.in, line.String()); e != nil {
-		return e
-	}
-	for i := 0; i < n; i++ {
-		if !b.out.Scan() {
-			return errors.New("decoder stopped")
-		}
-		id, e := strconv.Atoi(b.out.Text())
-		if e != nil || id < 0 || id >= len(b.dict) {
-			return errors.New("bad decoder response")
-		}
-		emit(b.dict[id])
-	}
-	return ctx.Err()
 }
 func evaluate(v Version) (Version, *Backend, error) {
 	state.Lock()
@@ -268,7 +257,7 @@ func record(start time.Time, first float64, n int, success bool) {
 func snapshot() Metric {
 	stats.Lock()
 	defer stats.Unlock()
-	m := Metric{"requests_total": float64(stats.requests), "errors_total": float64(stats.failed), "tokens_total": float64(stats.tokens), "queue_depth": float64(max(0, len(slots)-1))}
+	m := Metric{"requests_total": float64(stats.requests), "errors_total": float64(stats.failed), "tokens_total": float64(stats.tokens), "queue_depth": float64(batchStats.waiting.Load()), "batch_size": float64(batchStats.width.Load()), "batch_max": float64(batchStats.maxWidth.Load()), "kv_pages": float64(batchStats.used.Load()), "kv_capacity": float64(batchStats.capacity.Load()), "prefix_pages_total": float64(batchStats.hits.Load()), "decode_iterations_total": float64(batchStats.iterations.Load())}
 	for key, values := range map[string][]float64{"latency": stats.elapsed, "ttft": stats.first} {
 		if len(values) == 0 {
 			continue
@@ -314,6 +303,7 @@ func chat(w http.ResponseWriter, r *http.Request) {
 		Max      int `json:"max_tokens"`
 		K        int `json:"top_k"`
 		Seed     int
+		Priority int
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&q) != nil || len(q.Messages) == 0 {
 		fail(w, 400, "messages required")
@@ -325,7 +315,7 @@ func chat(w http.ResponseWriter, r *http.Request) {
 	if q.K == 0 {
 		q.K = 1
 	}
-	if q.K < 1 || q.K > 64 || q.Max < 1 || q.Max > 32 || q.Seed < -2147483648 || q.Seed > 2147483647 {
+	if q.Priority < 0 || q.Priority > 9 || q.K < 1 || q.K > 64 || q.Max < 1 || q.Max > 32 || q.Seed < -2147483648 || q.Seed > 2147483647 {
 		fail(w, 400, "sampling bounds")
 		return
 	}
@@ -338,9 +328,14 @@ func chat(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	locked := true
 	select {
 	case exclusive <- struct{}{}:
-		defer func() { <-exclusive }()
+		defer func() {
+			if locked {
+				<-exclusive
+			}
+		}()
 	case <-ctx.Done():
 		fail(w, 408, "expired")
 		return
@@ -349,6 +344,14 @@ func chat(w http.ResponseWriter, r *http.Request) {
 	if v == nil || q.Model != "" && q.Model != "forge" && q.Model != v.ID {
 		fail(w, 404, "model unavailable")
 		return
+	}
+	if active != nil {
+		select {
+		case <-active.done:
+			active.close()
+			active = nil
+		default:
+		}
 	}
 	if active == nil {
 		var e error
@@ -401,7 +404,12 @@ func chat(w http.ResponseWriter, r *http.Request) {
 			fail(w, 408, "expired")
 			return
 		}
-		e = active.generate(ctx, ids, q.Max, q.K, q.Seed, func(text string) {
+		backend := active
+		backend.leases.Add(1)
+		defer backend.leases.Done()
+		<-exclusive
+		locked = false
+		e = backend.submit(ctx, ids, q.Max, q.K, q.Seed, q.Priority, func(text string) {
 			count++
 			if count == 1 {
 				first = time.Since(start).Seconds() * 1000
@@ -420,8 +428,6 @@ func chat(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	if e != nil {
-		active.close()
-		active = nil
 		if !q.Stream {
 			fail(w, 503, e.Error())
 		}

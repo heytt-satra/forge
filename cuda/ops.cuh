@@ -1,4 +1,5 @@
 #pragma once
+#include "paging.cuh"
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
 namespace forge {
@@ -95,12 +96,14 @@ __global__ void rms_back(float *dx, float *dw, const float *x, const float *w,
 }
 template <bool BACK>
 __global__ void rotate(float *y, const float *x, int n, int d, int h,
-                       int offset) {
+                       int offset, const int *positions = nullptr) {
   IDX;
   i *= 2;
   if (i >= n)
     return;
-  float angle = (offset + i / d) * powf(10000.f, -float(i % h) / h), s, c;
+  float angle = (positions ? positions[i / d] : offset + i / d) *
+                powf(10000.f, -float(i % h) / h),
+        s, c;
   sincosf(BACK ? -angle : angle, &s, &c);
   float a = x[i] * c - x[i + 1] * s, b = x[i] * s + x[i + 1] * c;
   if (BACK) {
@@ -113,12 +116,15 @@ __global__ void rotate(float *y, const float *x, int n, int d, int h,
 }
 // A warp owns a query head. Streaming softmax keeps only O(T*heads) statistics.
 __global__ void attend(float *out, float *lse, const float *q, const float *k,
-                       const float *v, int H, int G, int d, int start) {
+                       const float *v, int H, int G, int d, int start,
+                       Layout layout = {}) {
   int t = blockIdx.x / H, h = blockIdx.x % H, l = threadIdx.x,
       idx = blockIdx.x * d + l;
   float qi = l < d ? q[idx] : 0, m = -INFINITY, z = 0, o = 0;
-  for (int j = 0; j <= t + start; j++) {
-    int p = (j * G + h / (H / G)) * d + l;
+  int end = layout.positions ? layout.positions[t] : t + start;
+  for (int j = 0; j <= end; j++) {
+    int token = layout.positions ? layout.token(t, j) : j;
+    int p = (token * G + h / (H / G)) * d + l;
     float a = warp_sum(qi * (l < d ? k[p] : 0)) * rsqrtf(float(d));
     float nm = fmaxf(m, a), r = expf(m - nm), w = expf(a - nm);
     z = z * r + w;

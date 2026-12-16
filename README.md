@@ -83,7 +83,7 @@ Use a new run directory for a new experiment. Config fields are width, attention
 | Failure handling | Killed trainer resumed. Corrupt checkpoint rejected. Pool overflow exercised. Killed canary retried on stable |
 | Deployment validation | Local Docker GPU lifecycle passed. Helm rendered, Terraform validated and controller logic tested without a live cluster |
 
-The 31 CUDA kernel definitions include standalone experiments. The FP32 register-tiled 1024-square kernel measured 39% of cuBLAS on the recorded run. This release does not meet the larger-shape 80% target. See the [full scope and open targets](docs/coverage.md).
+The 33 CUDA kernel definitions include standalone experiments. The FP32 register-tiled 1024-square kernel measured 39% of cuBLAS on the recorded run. This release does not meet the larger-shape 80% target. See the [full scope and open targets](docs/coverage.md).
 
 ## Technologies and boundaries
 
@@ -96,7 +96,7 @@ The 31 CUDA kernel definitions include standalone experiments. The FP32 register
 | Validation | PyTorch CPU, NumPy, Compute Sanitizer, CUDA events, cuBLAS, Go race detector, PyYAML |
 | Operations | Docker, Compose, Kubernetes TrainingJob controller, Helm, Terraform, opt-in self-hosted GitHub Actions, Prometheus text metrics and alert rules |
 
-No paid cloud resources are needed or provisioned. The native control plane starts on loopback. Do not expose it to untrusted clients. Production multi-tenant security, distributed data parallelism, paged continuous batching and a managed external MLOps stack remain open work.
+No paid cloud resources are needed or provisioned. The native control plane starts on loopback. Do not expose it to untrusted clients. Production multi-tenant security, distributed data parallelism and a managed external MLOps stack remain open work.
 
 ## Step-by-step build journal
 
@@ -120,7 +120,7 @@ No paid cloud resources are needed or provisioned. The native control plane star
 
 10. Compile the Go control plane with go build -o build/gateway ./control-plane. Run go test ./... and launch build/gateway from the repository root. The gateway binds to 127.0.0.1:8787. Use python3 tests/lifecycle.py against an isolated instance to train two examples, deploy INT8 then INT4, check SSE versus non-streaming output, reject an unregistered model and roll back. This changes the local active release.
 
-11. The registry lives under runs/registry. One gateway holds a file lock. A priority FIFO queue dispatches one CUDA training child, preempts lower priorities, and retries failed jobs up to three attempts. Heartbeats use NVIDIA telemetry every three seconds. A single warm inference child accepts one sequence at a time with eight queued slots. A failed candidate leaves the previous process active. Manual promotion tests validation loss (at most 4.5 and at most 0.12 worse than FP32), an eight-token probe (500 ms) and live persistent tensor bytes (64 MiB). These are demo thresholds.
+11. The registry lives under runs/registry. One gateway holds a file lock. A priority FIFO queue dispatches one CUDA training child, preempts lower priorities, and retries failed jobs up to three attempts. Heartbeats use NVIDIA telemetry every three seconds. The original single-sequence decoder is retained as a reference. The current service batches up to eight sequences. A failed candidate leaves the previous process active. Manual promotion tests validation loss (at most 4.5 and at most 0.12 worse than FP32), an eight-token probe (500 ms) and live persistent tensor bytes (64 MiB). These are demo thresholds.
 
 12. Build the React and TypeScript console with make ui (Node 22 and npm). Start build/gateway and open http://127.0.0.1:8787. Select New run, choose a licensed UTF-8 file or the sample, then Open on a ready run and Evaluate & deploy. The Playground sends real completions. Hover over the chart to inspect checkpoints. Telemetry comes from nvidia-smi and /metrics.
 
@@ -135,3 +135,7 @@ No paid cloud resources are needed or provisioned. The native control plane star
 17. Train with Tensor Cores and selective recomputation. Use a fresh directory, for example `make prepare RUN=runs/mixed` then `FORGE_PRECISION=fp16 FORGE_RECOMPUTE=1 build/forge train runs/mixed`. FP16 and BF16 use inline PTX for aligned projections and their two adjoints. Master weights, accumulation, normalization, evaluation and optimizer state stay FP32. Unaligned projections fall back to FP32. The new header retains v2 reads and records precision and scaling for v3 resume. Run `python3 tests/precision.py` for a four-layer gradient comparison, peak arena comparison, overflow replay and mismatched-resume rejection.
 
     Both [FP16](benchmarks/4050-fp16.jsonl) and [BF16](benchmarks/4050-bf16.jsonl) completed 200 tiny-model steps. Deliberately starting FP16 at scale 16777216 forced five retries on step one. The [126M capacity test](benchmarks/4050-126m-context.jsonl) used the code corpus, models/large.config with two steps and accumulation one, FORGE_MB=4096, FORGE_PRECISION=bf16 and FORGE_RECOMPUTE=1. Two 2048-token steps fit in 3,503,202,304 arena bytes while the 12.84M service remained online.
+
+18. The [126M BF16 experiment](benchmarks/4050-126m-512.jsonl) ran 512 steps at context 256 on the same pinned code split. Its final validation loss was 3.68637 versus 3.58079 for the 12.84M model. The smaller model stays deployed. To reproduce, copy the code run's two token files and manifest to a new directory, write `768 24 8 2048 20 320 256 512 1 0.00015 42` to config and run `FORGE_MB=4096 FORGE_PRECISION=bf16 FORGE_RECOMPUTE=1 build/forge train DIR 512 64`. Allow 3 GiB for checkpoint replacement.
+
+19. Decode variable-length batches with an eight-token page table per sequence. Each tick admits waiting requests by priority, shares full immutable prompt pages, drops cancelled sequences and emits one token for each active slot. The cache evicts least-recently-used unreferenced pages. Run `MEMCHECK=1 python3 tests/paged.py runs/tiny` to compare against the original decoder. All three precision modes matched across 210 randomized batches and passed memcheck. The [four-client replay](benchmarks/4050-paged.json) recorded 1,340 generated tokens/s and 29.9 ms p95 versus 557 and 69.1 ms in the earlier session. These are laptop measurements taken at different times.

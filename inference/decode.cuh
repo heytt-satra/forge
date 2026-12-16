@@ -1,9 +1,12 @@
 #pragma once
 #include "../training/state.cuh"
-#include <sstream>
+#include "paged.cuh"
 #include <numeric>
+#include <sstream>
 namespace forge {
 inline int decode(Decoder &model, string op, const vector<int> &valid) {
+  if (op == "paged")
+    return paged(model);
   auto c = model.c;
   auto &p = model.pool;
   Cache cache(p, c);

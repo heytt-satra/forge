@@ -17,9 +17,9 @@ struct Config {
 };
 struct Cache {
   std::vector<std::shared_ptr<float>> k, v;
-  Cache(Pool &p, Config c) {
+  Cache(Pool &p, Config c, int tokens = 0) {
     for (int i = 0; i < c.layers; i++) {
-      int n = c.context * c.groups * (c.width / c.heads);
+      int n = (tokens ? tokens : c.context) * c.groups * (c.width / c.heads);
       k.push_back(p.get(n));
       v.push_back(p.get(n));
     }
@@ -112,8 +112,9 @@ struct Decoder {
   }
   Tensor forward(Tape &t, int *ids, int len, int start = 0,
                  Cache *cache = nullptr) {
-    if (start < 0 || len < 1 || len > c.context - start || (start && !cache) ||
-        (t.training && cache))
+    if (start < 0 || len < 1 ||
+        len > (t.layout.positions ? 8 : 1) * c.context - start ||
+        (start && !cache) || (t.training && cache))
       throw std::invalid_argument("context");
     auto x = t.embed(w[0], ids, len);
     int i = 1 + 9 * c.layers;
