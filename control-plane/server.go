@@ -29,6 +29,17 @@ func protect(next http.Handler, token string) http.Handler {
 			respond(w, 200, "ok")
 			return
 		}
+		if r.URL.Path == "/readyz" {
+			state.Lock()
+			available := state.gpu.Available
+			state.Unlock()
+			if !available {
+				fail(w, 503, "GPU discovery pending")
+				return
+			}
+			respond(w, 200, "ready")
+			return
+		}
 		host := strings.Split(r.Host, ":")[0]
 		if token == "" && host != "127.0.0.1" && host != "localhost" {
 			fail(w, 403, "loopback only")

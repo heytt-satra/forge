@@ -1,0 +1,18 @@
+groups:
+  - name: forge
+    rules:
+      - alert: ForgeUnavailable
+        expr: up{job="forge"} == 0
+        for: 1m
+        annotations:
+          summary: Forge metrics are unavailable
+      - alert: ForgeRequestFailures
+        expr: increase(forge_errors_total[5m]) / clamp_min(increase(forge_requests_total[5m]), 1) > 0.05 and increase(forge_requests_total[5m]) >= 20
+        for: 2m
+        annotations:
+          summary: More than five percent of recent requests failed
+      - alert: ForgeGPUHot
+        expr: forge_gpu_temperature_celsius > 85
+        for: 2m
+        annotations:
+          summary: Sustained GPU temperature above 85 C

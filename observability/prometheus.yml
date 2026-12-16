@@ -1,0 +1,7 @@
+global:
+  scrape_interval: 5s
+rule_files: [forge.rules.yml]
+scrape_configs:
+  - job_name: forge
+    static_configs:
+      - targets: ["127.0.0.1:8787"]

@@ -45,3 +45,5 @@ Use a fresh RUN path for a fresh experiment. Config fields are width, query head
 ![Local workspace with two trained versions](docs/dashboard.png)
 
 13. Reproduce the full optimizer comparison with python tests/reference.py runs/tiny --curve benchmarks/4050-tiny.jsonl. The [nine validation checkpoints](benchmarks/torch-comparison.jsonl) stayed within 0.00001 absolute loss of the independent AdamW run. Compare the [register-tiled results and profiling limitations](docs/kernel-notes.md). There are now 31 CUDA kernel definitions, including standalone primitives.
+
+14. Package the service. The non-root local Docker target passed tests/lifecycle.py on the WSL GPU, including Bearer authentication, streaming, failed deployment isolation and rollback. The Helm chart passed lint and rendering. The controller passed local lifecycle tests. Terraform initialized and validated without provisioning resources. See [operations](docs/operations.md) for build paths, credential handling and deployment prerequisites. GitHub Actions targets an opt-in self-hosted GPU runner only.

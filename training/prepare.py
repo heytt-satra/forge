@@ -41,7 +41,8 @@ def prepare(raw, out, context=32, limit=320):
         buf = struct.pack('<%di' % len(data), *data)
         (out / (name+'.bin')).write_bytes(buf)
         manifest[name+'_sha256'] = hashlib.sha256(buf).hexdigest()
-    (out/'manifest.json').write_text(json.dumps(manifest, sort_keys=True))
+    (out/'manifest.tmp').write_text(json.dumps(manifest, sort_keys=True))
+    (out/'manifest.tmp').replace(out/'manifest.json')
     return manifest
 
 

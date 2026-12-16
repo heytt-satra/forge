@@ -1,0 +1,76 @@
+{{- if .Values.gateway }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: forge-registry
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ .Values.storage | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: forge
+spec:
+  type: ClusterIP
+  selector: {app: forge}
+  ports:
+    - {port: 8787, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forge
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: forge}
+  template:
+    metadata:
+      labels: {app: forge}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: forge
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: http, containerPort: 8787}
+          env:
+            - name: FORGE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.tokenSecret | quote }}
+                  key: token
+          resources:
+            requests: {cpu: "1", memory: 1Gi, nvidia.com/gpu: 1}
+            limits: {cpu: "4", memory: 4Gi, nvidia.com/gpu: 1}
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 3
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: registry, mountPath: /app/runs}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: registry
+          persistentVolumeClaim: {claimName: forge-registry}
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+{{- end }}

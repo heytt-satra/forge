@@ -1,0 +1,5 @@
+image: forge:local
+gateway: true
+operator: true
+tokenSecret: forge-api
+storage: 4Gi

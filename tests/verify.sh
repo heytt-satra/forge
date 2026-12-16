@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p runs build
+run=$(mktemp -d runs/ci-XXXXXXXX)
+make gateway ui primitives
+go test -race ./control-plane
+python3 tests/operator_test.py
+make prepare RUN="$run"
+./build/forge train "$run" | tee "$run/curve.jsonl"
+python3 tests/reference.py "$run" --curve "$run/curve.jsonl"
+python3 tests/recovery.py
+for bits in 32 8 4; do
+  FORGE_BITS=$bits build/forge check-cache "$run"
+  FORGE_BITS=$bits build/forge eval "$run"
+done
+compute-sanitizer --tool memcheck --error-exitcode 9 build/forge dump "$run"
+compute-sanitizer --tool memcheck --error-exitcode 9 build/primitives
+make bench
+if [[ -z "${BASELINE:-}" ]]; then
+  echo "Timing recorded without regression comparison. Set BASELINE to a controlled-runner CSV."
+fi

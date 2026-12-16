@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -22,6 +23,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 const root = "runs/registry"
@@ -214,11 +216,15 @@ func train(ctx context.Context, j *Job) error {
 }
 func upload(w http.ResponseWriter, r *http.Request) {
 	raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<20))
-	if e != nil || len(raw) < 512 {
+	if e != nil || len(raw) < 512 || !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
 		fail(w, 400, "expected 512 bytes to 4 MiB")
 		return
 	}
-	priority, _ := strconv.Atoi(r.URL.Query().Get("priority"))
+	priority, err := strconv.Atoi(r.URL.Query().Get("priority"))
+	if err != nil && r.URL.Query().Has("priority") {
+		fail(w, 400, "invalid priority")
+		return
+	}
 	if priority < 0 || priority > 9 {
 		fail(w, 400, "priority 0..9")
 		return

@@ -1,0 +1,41 @@
+name: Verify on a dedicated GPU
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: forge-gpu
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: vars.FORGE_ENABLE_RUNNER == 'true'
+    runs-on: [self-hosted, linux, x64, forge-gpu]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build and validate training
+        run: bash tests/verify.sh
+      - name: Validate deployment
+        run: |
+          set -eu
+          helm lint infrastructure/helm/forge
+          helm template forge infrastructure/helm/forge --include-crds > build/rendered.yaml
+          terraform -chdir=infrastructure/terraform fmt -check
+          terraform -chdir=infrastructure/terraform init -backend=false -input=false
+          terraform -chdir=infrastructure/terraform validate
+      - name: Build the release image
+        run: docker build --build-arg ARCH="$ARCH" -t forge:local -f infrastructure/docker/Dockerfile .
+        env:
+          ARCH: ${{ vars.FORGE_ARCH || '89' }}
+      - name: Scan and exercise GPU release
+        run: |
+          set -eu
+          trivy image --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed forge:local
+          bash infrastructure/docker/check.sh
+    env:
+      ARCH: ${{ vars.FORGE_ARCH || '89' }}
+      BASELINE: ${{ vars.FORGE_BASELINE }}

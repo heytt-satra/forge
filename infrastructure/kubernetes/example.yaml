@@ -1,0 +1,11 @@
+apiVersion: forge.ai/v1alpha1
+kind: TrainingJob
+metadata:
+  name: tiny-code
+spec:
+  model: {parameters: 31328, precision: fp32}
+  resources: {gpus: 1, memory: 2Gi}
+  training: {steps: 200, batchSize: 2, learningRate: 0.003, checkpointInterval: 10}
+  dataset:
+    uri: pvc://forge-datasets/corpus.txt
+    sha256: 4328bebecf65517d366ae2bf7702534639e7c615453864767ab6c44e1d555a87

@@ -1,0 +1,68 @@
+{{- if .Values.operator }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: forge-controller
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: forge-controller
+rules:
+  - apiGroups: ["forge.ai"]
+    resources: ["trainingjobs"]
+    verbs: ["list"]
+  - apiGroups: ["forge.ai"]
+    resources: ["trainingjobs/status"]
+    verbs: ["patch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: forge-controller
+subjects:
+  - kind: ServiceAccount
+    name: forge-controller
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  kind: Role
+  name: forge-controller
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forge-controller
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: forge-controller}
+  template:
+    metadata:
+      labels: {app: forge-controller}
+    spec:
+      serviceAccountName: forge-controller
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: controller
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [python3, infrastructure/operator/controller.py]
+          env:
+            - name: FORGE_IMAGE
+              value: {{ .Values.image | quote }}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 250m, memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+{{- end }}

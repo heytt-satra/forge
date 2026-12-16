@@ -1,0 +1,27 @@
+name: forge
+services:
+  gateway:
+    image: forge:local
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile
+      target: release
+      args:
+        ARCH: "${ARCH:-89}"
+    ports: ["127.0.0.1:8787:8787"]
+    environment:
+      FORGE_TOKEN: "${FORGE_TOKEN:?Set a random token of at least 24 characters}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    volumes: ["registry:/app/runs"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+volumes:
+  registry: {}
