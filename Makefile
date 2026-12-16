@@ -5,7 +5,7 @@ RUN ?= runs/tiny
 
 build/forge: training/main.cu $(wildcard */*.cuh)
 	mkdir -p build
-	$(NVCC) $(FLAGS) $< -o $@
+	$(NVCC) $(FLAGS) --default-stream per-thread $< -o $@
 
 prepare:
 	python3 training/prepare.py training/corpus.txt $(RUN)

@@ -14,6 +14,7 @@ python3 tests/precision.py
 python3 tests/tuning.py "$run"
 python3 tests/distributed.py
 MEMCHECK=1 python3 tests/paged.py "$run"
+FORGE_GRAPHS=1 MEMCHECK=1 python3 tests/paged.py "$run"
 for bits in 32 8 4; do
   FORGE_BITS=$bits build/forge check-cache "$run"
   FORGE_BITS=$bits build/forge eval "$run"

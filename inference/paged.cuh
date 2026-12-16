@@ -1,5 +1,6 @@
 #pragma once
 #include "../training/state.cuh"
+#include "graphs.cuh"
 #include <map>
 #include <numeric>
 
@@ -59,6 +60,7 @@ inline int paged(Decoder &model) {
   vector<int> host(3 * maxRows + slots * per);
   int *positions = host.data() + maxRows, *owners = positions + maxRows,
       *tables = owners + maxRows;
+  DecodeGraphs graphs;
   Tape tape(model.pool, false);
   tape.layout = {device + maxRows, device + 2 * maxRows, device + 3 * maxRows,
                  per};
@@ -128,11 +130,18 @@ inline int paged(Decoder &model) {
     if (batch) {
       CU(cudaMemcpy(device, host.data(), host.size() * sizeof(int),
                     cudaMemcpyHostToDevice));
-      auto logits = model.forward(tape, device, rows, 0, &cache);
+      Tensor eager{};
+      float *logits;
+      if (graphs.accepts(rows)) {
+        logits = graphs.launch(model, tape.layout, device, rows, cache);
+      } else {
+        eager = model.forward(tape, device, rows, 0, &cache);
+        logits = eager.x();
+      }
       vector<float> cpu(c.vocab);
       for (int i = 0; i < batch; i++) {
         auto &q = seq[order[i]];
-        CU(cudaMemcpy(cpu.data(), logits.x() + last[i] * c.vocab, c.vocab * 4,
+        CU(cudaMemcpy(cpu.data(), logits + last[i] * c.vocab, c.vocab * 4,
                       cudaMemcpyDeviceToHost));
         vector<int> rank(q.used);
         iota(rank.begin(), rank.end(), 0);
