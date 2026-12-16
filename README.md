@@ -1,48 +1,128 @@
 # Forge
 
-A single-GPU laboratory for training and serving decoder-only language models. The first target is a 6 GiB RTX 4050 under Ubuntu on WSL2. All model arithmetic runs in our C++/CUDA process. Python handles corpus preparation and independent reference checks.
+Train a decoder from scratch, quantize it and release it behind a streaming API on one NVIDIA GPU. Forge runs its own C++17 and CUDA math, allocation and reverse-mode differentiation. PyTorch is confined to independent reference tests.
 
-## Build journal
+**Local prerelease · Linux x86-64 / Ubuntu WSL2 · Tested on an RTX 4050 Laptop GPU with 6 GiB VRAM**
+
+[Model card](docs/model-card.md) · [API](docs/api.md) · [Operations](docs/operations.md) · [Kernel measurements](docs/kernel-notes.md) · [Acceptance record and roadmap](docs/coverage.md)
+
+![Forge showing the live 12.84M model and its GPU measurements](docs/dashboard.png)
+
+## Run the packaged model
+
+The private release contains Linux binaries compiled for sm_89, a built dashboard and the 12.84M code experiment. Use Ubuntu 24.04 with Python 3.11 or newer, a compatible NVIDIA driver and nvidia-smi on PATH. Run from a writable directory. No API key or paid provider is needed for the default loopback service.
+
+```sh
+sha256sum -c SHA256SUMS
+tar xzf forge-linux-x86_64-sm89.tar.gz
+cd forge
+./start.sh
+```
+
+Open [the dashboard](http://127.0.0.1:8787). On Windows with Ubuntu WSL2 the included Start-Forge.ps1 launches the same binaries. The API starts with the INT8 code model. Stop the process with Ctrl+C. Files under runs are private local state.
+
+```sh
+curl -fsSN http://127.0.0.1:8787/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"forge","messages":[{"role":"user","content":"int "}],"max_tokens":8,"stream":true}'
+```
+
+This small model is a systems test. It can emit invalid code. It is not trained to follow instructions. Review the [model card](docs/model-card.md) before interpreting outputs or comparing loss figures across corpora.
+
+## Build from the private source repository
+
+Use Git, Make, GCC, CUDA Toolkit 12.8 with nvcc, Python 3.11+, Go 1.24 and Node 22.16 with npm. The architecture flag defaults to 89. Use a supported value of at least 80 for the standalone PTX tests. Use the source checkout for build and test commands.
+
+```sh
+git clone https://github.com/heytt-satra/forge.git
+cd forge
+make ARCH=89 gateway ui
+./build/gateway
+```
+
+1. Open New run. Choose the 31K decoder and the bundled CC0 sample, or upload licensed UTF-8 text. For the 12.84M code preset use at least 8 KiB of non-repetitive text.
+2. Inspect the loss chart, validation statistics and GPU telemetry. Open a ready run in Playground and choose INT8, INT4 or FP32.
+3. Select Evaluate & deploy. A candidate must pass measured quality, live allocation and latency thresholds. A second candidate may use a 20% canary. The previous release stays available for rollback.
+4. Try a short prefix in Playground. The service accepts an OpenAI-style chat-completions subset. Monitor the Prometheus endpoint at /metrics.
+
+## Reproduce the experiments
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+pip install torch numpy --index-url https://download.pytorch.org/whl/cpu
+pip install PyYAML
+make train
+make check
+python tests/recovery.py
+make sanitize primitives bench
+go test -race ./control-plane
+python tests/operator_test.py
+```
+
+For the full local verification sequence run `bash tests/verify.sh`. The benchmark requires cuBLAS. Keep a controlled-runner CSV outside the checkout and set BASELINE to its path to fail on a median slowdown greater than 5%. A full clone is required for the historical code experiment.
+
+```sh
+bash benchmarks/code.sh
+# Stop the gateway before acquiring its registry lock.
+python3 training/register.py runs/code-512
+./build/gateway
+```
+
+Use a new run directory for a new experiment. Config fields are width, attention heads, KV heads, FFN width, layers, vocabulary size, context, optimizer steps, accumulation, peak learning rate and seed. FORGE_MB sets a power-of-two arena in MiB. FORGE_SPILL=1 permits a bounded additional managed allocation. Spill tests deliberately exhaust the arena instead of the physical GPU.
+
+## Measured results
+
+| Check | Result on this machine |
+|---|---|
+| Tiny training | 31,328 parameters, 200 steps, held-out loss 6.033 to 2.577 |
+| Numerical parity | Every tiny-model gradient checked. All nine validation checkpoints within 0.00001 of the PyTorch run |
+| Code training | 12,835,200 parameters, 512 steps, 131,072 token presentations, held-out loss 5.863 to 3.581 |
+| Cached decoding | Zero maximum logit difference on the tiny 32-prefix check |
+| Inference | INT8 code model, four loopback clients, 100 requests, eight tokens each, 557 tokens/s and 69.1 ms p95 |
+| Failure handling | Killed trainer resumed. Corrupt checkpoint rejected. Pool overflow exercised. Killed canary retried on stable |
+| Deployment validation | Local Docker GPU lifecycle passed. Helm rendered, Terraform validated and controller logic tested without a live cluster |
+
+The 31 CUDA kernel definitions include standalone experiments. The FP32 register-tiled 1024-square kernel measured 39% of cuBLAS on the recorded run. This release does not meet the larger-shape 80% target. See the [full scope and open targets](docs/coverage.md).
+
+## Technologies and boundaries
+
+| Layer | Implementation |
+|---|---|
+| Compute | C++17, CUDA 12.8, shared-memory tiling, inline PTX MMA test, buddy allocator, pinned staging, eager tensor tape |
+| Model | Python byte BPE and SHA-256 manifests, decoder-only GQA, RoPE, RMSNorm, SwiGLU, AdamW, W8A32 and W4A32 serving |
+| Control plane | Go HTTP, Linux child processes, durable local queue, single-writer flock, JSON registry, SSE, canary and rollback |
+| Console | React 19, TypeScript, Vite, SVG loss curves, Lucide icons |
+| Validation | PyTorch CPU, NumPy, Compute Sanitizer, CUDA events, cuBLAS, Go race detector, PyYAML |
+| Operations | Docker, Compose, Kubernetes TrainingJob controller, Helm, Terraform, opt-in self-hosted GitHub Actions, Prometheus text metrics and alert rules |
+
+No paid cloud resources are needed or provisioned. The native control plane starts on loopback. Do not expose it to untrusted clients. Production multi-tenant security, distributed data parallelism, paged continuous batching and a managed external MLOps stack remain open work.
+
+## Step-by-step build journal
 
 1. Establish a private repository, isolate generated data and credentials, identify the GPU and exercise the Linux driver from WSL2. Use a seeded, bounded workload before attempting to scale. The initial machine has CUDA driver access, NVIDIA compute capability 8.9 and a shared laptop power budget.
+
 2. Define release evidence up front. A decreasing training loss alone cannot establish correct derivatives. Compare the whole gradient vector against an independent implementation, replay a checkpoint, and check device accesses before adding serving infrastructure.
-
-## Engineering rules
-
-Keep data out of Git. Record the corpus digest, architecture, split, seed, step and optimizer state. Keep the evaluation suffix out of tokenizer fitting. Treat nonfinite results as failures. Compare performance only on controlled machines. A successful local run does not certify a production deployment.
 
 3. Build the CUDA runtime. Allocate one buddy pool per process, reuse blocks on one ordered stream, and attach reverse operations to a tensor tape. The decoder uses RoPE, grouped-query causal attention, RMSNorm and SwiGLU. The first allocation smoke test constructed 31,328 parameters on the RTX 4050.
 
 4. Fit byte BPE on the first 90% of an original CC0 text fixture. Store a SHA-256 manifest, a chronological validation suffix, and little-endian token IDs. Repeatedly sample windows from the training prefix with a step-derived seed.
+
 5. Train with microbatch accumulation, global norm clipping, cosine decay and AdamW. Publish a checksummed temporary file by rename after each validation. Restart with the same configuration and data to resume. The exact format is local to the Linux x86-64 build.
+
 6. Verify derivatives and recovery. On the 4050, the 200-step [raw run](benchmarks/4050-tiny.jsonl) took validation cross-entropy from 6.033 to 2.577. Maximum absolute gradient difference against CPU PyTorch was 1.34e-7 in one run. The killed-process replay differed by at most 2.12e-6 across parameters and moments. Atomic reductions can change summation order. Compute Sanitizer memcheck reported zero errors on the dump path. The 32-prefix KV comparison had zero maximum logit difference.
 
-## Reproduce the GPU experiment
-
-Use Linux or WSL2, NVIDIA driver access, CUDA 12.8 with nvcc, GCC, Make and Python 3.11. Set ARCH to your device architecture (default 89). Only the independent tests need NumPy and CPU PyTorch.
-
-```sh
-make train
-python3 -m venv .venv
-. .venv/bin/activate
-pip install numpy torch --index-url https://download.pytorch.org/whl/cpu
-make check
-python tests/recovery.py
-make sanitize
-```
-
-Use a fresh RUN path for a fresh experiment. Config fields are width, query heads, KV heads, FFN width, depth, vocabulary, context, optimizer steps, accumulation, maximum learning rate and seed. The larger configs require more data and memory. FORGE_MB sets a power-of-two device arena in MiB. FORGE_SPILL=1 permits another arena's worth of CUDA managed overflow. Pool exhaustion tests do not exhaust the entire device. The tiny fixture proves execution and is unsuitable for real text generation.
-
 7. Exercise a larger shape. At commit 5a9911c concatenate cuda/*.cuh, models/*.cuh, runtime/*.cuh, training/*.cu*, tests/*.py and inference/*.cuh in that order using the shell glob order. Prepare with context 2048. Replace 10000 8 by 3 1 in small.config, then train with FORGE_MB=2048 and stop/interval 3 1. The [scale run](benchmarks/4050-scale.jsonl) reached 12,835,200 parameters and peaked at 1,372,758,016 arena bytes. This is a capacity test, not a completed pretraining run.
+
 8. Add per-output-channel W8A32 and W4A32 inference. Run FORGE_BITS=8 build/forge eval runs/tiny and repeat with 4 and 32. Validation losses were 2.57265, 2.61908 and 2.57659 respectively. The second output is live buddy allocation bytes, excluding driver overhead and free reserved blocks. Quantization runs at load time and preserves the original checkpoint.
+
 9. Run make primitives to exercise inline PTX MMA, odd transpose dimensions, batched multiplication, softmax gradients, layer normalization, cast, overflow detection and top-k. The MMA tile is an isolated experiment. Training still uses the tiled FP32 GEMM. Run make bench with cuBLAS installed to time eleven alternating pairs after warmup. Use BASELINE=path/to/same-runner.csv for a median regression gate of 5%.
 
 10. Compile the Go control plane with go build -o build/gateway ./control-plane. Run go test ./... and launch build/gateway from the repository root. The gateway binds to 127.0.0.1:8787. Use python3 tests/lifecycle.py against an isolated instance to train two examples, deploy INT8 then INT4, check SSE versus non-streaming output, reject an unregistered model and roll back. This changes the local active release.
+
 11. The registry lives under runs/registry. One gateway holds a file lock. A priority FIFO queue dispatches one CUDA training child, preempts lower priorities, and retries failed jobs up to three attempts. Heartbeats use NVIDIA telemetry every three seconds. A single warm inference child accepts one sequence at a time with eight queued slots. A failed candidate leaves the previous process active. Manual promotion tests validation loss (at most 4.5 and at most 0.12 worse than FP32), an eight-token probe (500 ms) and live persistent tensor bytes (64 MiB). These are demo thresholds.
 
 12. Build the React and TypeScript console with make ui (Node 22 and npm). Start build/gateway and open http://127.0.0.1:8787. Select New run, choose a licensed UTF-8 file or the sample, then Open on a ready run and Evaluate & deploy. The Playground sends real completions. Hover over the chart to inspect checkpoints. Telemetry comes from nvidia-smi and /metrics.
-
-![Local workspace with two trained versions](docs/dashboard.png)
 
 13. Reproduce the full optimizer comparison with python tests/reference.py runs/tiny --curve benchmarks/4050-tiny.jsonl. The [nine validation checkpoints](benchmarks/torch-comparison.jsonl) stayed within 0.00001 absolute loss of the independent AdamW run. Compare the [register-tiled results and profiling limitations](docs/kernel-notes.md). There are now 31 CUDA kernel definitions, including standalone primitives.
 
