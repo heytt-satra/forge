@@ -42,6 +42,25 @@ assert call('/api/rollback',b'')['ID']==a
 assert b'forge_tokens_total' in call('/metrics',raw=True)
 print('stream matched, failed deployment isolated, rollback verified')
 
+# Pin an independent secondary while the stable alias continues to serve.
+from concurrent.futures import ThreadPoolExecutor
+assert call('/api/models/'+b+'?bits=4',b'')['ID']==b
+assert {m['id'] for m in call('/v1/models')['data']}=={a,b}
+def complete(model):
+    return call('/v1/chat/completions',json.dumps(dict(q,model=model)).encode())['model']
+with ThreadPoolExecutor(max_workers=6) as workers:
+    assert list(workers.map(complete, ['forge', b, a]*6))==[a,b,a]*6
+req=http.Request(url+'/api/models/'+b,method='DELETE',headers={'Authorization':'Bearer '+os.getenv('FORGE_TOKEN','')})
+with http.urlopen(req,timeout=30) as f:
+    assert json.load(f)['unloaded']==b
+try:
+    complete(b)
+    raise AssertionError("unloaded model still available")
+except errors.HTTPError as e:
+    assert e.code==404
+assert complete('forge')==a
+print('concurrent version routing, unload and alias isolation verified')
+
 # Kill only the candidate child inside the fresh disposable test container.
 if os.getenv('FORGE_CHAOS_CONTAINER'):
     import subprocess

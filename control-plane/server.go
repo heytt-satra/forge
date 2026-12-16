@@ -93,13 +93,9 @@ func main() {
 	mux.HandleFunc("DELETE /api/canary", canary)
 	mux.HandleFunc("POST /v1/chat/completions", chat)
 	mux.HandleFunc("GET /metrics", metrics)
-	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
-		data := []map[string]string{}
-		if v := release.Load(); v != nil {
-			data = append(data, map[string]string{"id": v.ID, "object": "model", "owned_by": "forge"})
-		}
-		respond(w, 200, map[string]any{"object": "list", "data": data})
-	})
+	mux.HandleFunc("GET /v1/models", models)
+	mux.HandleFunc("POST /api/models/{id}", residency)
+	mux.HandleFunc("DELETE /api/models/{id}", residency)
 	mux.Handle("GET /", http.FileServer(http.Dir("dashboard/dist")))
 	fmt.Println("Forge listening on " + addr)
 	srv := &http.Server{Addr: addr, Handler: protect(mux, token), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 60 * time.Second}

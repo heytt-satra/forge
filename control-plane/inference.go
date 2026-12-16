@@ -181,6 +181,7 @@ func activate(v Version, b *Backend) error {
 	if e := persist(root+"/release.json", r); e != nil {
 		return e
 	}
+	evict(v.ID).close()
 	active.close()
 	active = b
 	release.Store(r)
@@ -341,31 +342,42 @@ func chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := release.Load()
-	if v == nil || q.Model != "" && q.Model != "forge" && q.Model != v.ID {
+	selected := &active
+	if v == nil {
 		fail(w, 404, "model unavailable")
 		return
 	}
-	if active != nil {
+	if q.Model != "" && q.Model != "forge" && q.Model != v.ID {
+		extra := catalog[q.Model]
+		if extra == nil {
+			fail(w, 404, "model unavailable")
+			return
+		}
+		v = &Release{Version: extra.version}
+		selected = &extra.decoder
+	}
+	if *selected != nil {
 		select {
-		case <-active.done:
-			active.close()
-			active = nil
+		case <-(*selected).done:
+			(*selected).close()
+			*selected = nil
 		default:
 		}
 	}
-	if active == nil {
+	if *selected == nil {
 		var e error
-		active, e = launch(v.Version)
+		*selected, e = launch(v.Version)
 		if e != nil {
 			fail(w, 503, e.Error())
 			return
 		}
 	}
+	backend := *selected
 	var parts []string
 	for _, m := range q.Messages {
 		parts = append(parts, m.Content)
 	}
-	ids := active.encode(strings.Join(parts, "\n"))
+	ids := backend.encode(strings.Join(parts, "\n"))
 	if len(ids) == 0 || len(ids)+q.Max-1 > plan(v.Preset).Context {
 		fail(w, 400, "prompt and output exceed model context")
 		return
@@ -404,7 +416,6 @@ func chat(w http.ResponseWriter, r *http.Request) {
 			fail(w, 408, "expired")
 			return
 		}
-		backend := active
 		backend.leases.Add(1)
 		defer backend.leases.Done()
 		<-exclusive
