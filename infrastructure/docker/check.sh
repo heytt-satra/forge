@@ -16,4 +16,4 @@ for i in {1..30};do
   sleep 1
 done
 curl -fsS "$FORGE_URL/readyz"
-python3 tests/lifecycle.py
+FORGE_CHAOS_CONTAINER="$id" python3 tests/lifecycle.py

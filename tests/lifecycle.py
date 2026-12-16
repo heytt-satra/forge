@@ -41,3 +41,33 @@ assert call('/api/status')['release']['ID']==b
 assert call('/api/rollback',b'')['ID']==a
 assert b'forge_tokens_total' in call('/metrics',raw=True)
 print('stream matched, failed deployment isolated, rollback verified')
+
+# Kill only the candidate child inside the fresh disposable test container.
+if os.getenv('FORGE_CHAOS_CONTAINER'):
+    import subprocess
+    call('/api/canary/'+b+'?bits=4',b'')
+    subprocess.run(['docker','exec',os.environ['FORGE_CHAOS_CONTAINER'],'python3','-c',"""
+import os,sys,signal,pathlib
+expected=[b'build/forge',b'serve',('runs/registry/'+sys.argv[1]).encode()]
+matches=[]
+for path in pathlib.Path('/proc').glob('[0-9]*/cmdline'):
+    try:
+        if path.read_bytes().split(b'\\0')[:3]==expected:
+            matches.append(int(path.parent.name))
+    except FileNotFoundError:
+        pass
+assert len(matches)==1
+os.kill(matches[0],signal.SIGKILL)
+""",b],check=True)
+    for _ in range(5):
+        assert call('/v1/chat/completions',json.dumps(q).encode())['model']==a
+    assert call('/api/status')['canary']['State']=='reverted'
+    print('killed candidate reverted and retried on stable',flush=True)
+
+call('/api/canary/'+b+'?bits=4',b'')
+for i in range(40):
+    assert call('/v1/chat/completions',json.dumps(q).encode())['model']==(b if i%5==4 else a)
+status=call('/api/status')
+assert status['canary']['State']=='promoted' and status['release']['ID']==b
+assert call('/api/rollback',b'')['ID']==a
+print('20% rollout, automatic promotion and manual reversal verified')

@@ -84,11 +84,13 @@ func main() {
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
 		state.Lock()
 		defer state.Unlock()
-		respond(w, 200, map[string]any{"jobs": list(), "gpu": state.gpu, "release": release.Load(), "metrics": snapshot()})
+		respond(w, 200, map[string]any{"jobs": list(), "gpu": state.gpu, "release": release.Load(), "canary": report.Load(), "metrics": snapshot()})
 	})
 	mux.HandleFunc("GET /api/sample", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, "training/corpus.txt") })
 	mux.HandleFunc("POST /api/deploy/{id}", deploy)
 	mux.HandleFunc("POST /api/rollback", rollback)
+	mux.HandleFunc("POST /api/canary/{id}", canary)
+	mux.HandleFunc("DELETE /api/canary", canary)
 	mux.HandleFunc("POST /v1/chat/completions", chat)
 	mux.HandleFunc("GET /metrics", metrics)
 	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {

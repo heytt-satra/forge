@@ -176,12 +176,18 @@ func switchTo(v Version) error {
 	}
 	exclusive <- struct{}{}
 	defer func() { <-exclusive }()
+	discard("superseded")
+	if e = activate(v, b); e != nil {
+		b.close()
+	}
+	return e
+}
+func activate(v Version, b *Backend) error {
 	r := &Release{Version: v}
 	if prior := release.Load(); prior != nil {
 		r.Previous = &prior.Version
 	}
-	if e = persist(root+"/release.json", r); e != nil {
-		b.close()
+	if e := persist(root+"/release.json", r); e != nil {
 		return e
 	}
 	active.close()
@@ -210,12 +216,9 @@ func deploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer deployLock.Unlock()
-	bits, _ := strconv.Atoi(r.URL.Query().Get("bits"))
-	if bits == 0 {
-		bits = 8
-	}
-	if bits != 4 && bits != 8 && bits != 32 {
-		fail(w, 400, "precision")
+	bits, err := precision(r)
+	if err != nil {
+		fail(w, 400, err.Error())
 		return
 	}
 	if e := switchTo(Version{ID: r.PathValue("id"), Bits: bits}); e != nil {
@@ -377,23 +380,43 @@ func chat(w http.ResponseWriter, r *http.Request) {
 		send(map[string]any{"role": "assistant"}, nil)
 	}
 	var answer, tail string
-	e := active.generate(ctx, ids, q.Max, q.K, q.Seed, func(text string) {
-		count++
-		if count == 1 {
-			first = time.Since(start).Seconds() * 1000
+	var e error
+	promptCount := len(ids)
+	sampled := false
+	if !q.Stream && (q.Model == "" || q.Model == "forge") {
+		before := time.Since(start).Seconds() * 1000
+		if text, n, model, ttft, yes := sample(ctx, strings.Join(parts, "\n"), q.Max, q.K, q.Seed); yes {
+			answer = text
+			promptCount = n
+			v = &Release{Version: Version{ID: model}}
+			first = before + ttft
+			count = q.Max
+			sampled = true
 		}
-		tail += text
-		var s strings.Builder
-		for len(tail) > 0 && utf8.FullRuneInString(tail) {
-			c, n := utf8.DecodeRuneInString(tail)
-			s.WriteRune(c)
-			tail = tail[n:]
+	}
+	if !sampled {
+		if ctx.Err() != nil {
+			fail(w, 408, "expired")
+			return
 		}
-		answer += s.String()
-		if q.Stream && s.Len() > 0 {
-			send(map[string]any{"content": s.String()}, nil)
-		}
-	})
+		e = active.generate(ctx, ids, q.Max, q.K, q.Seed, func(text string) {
+			count++
+			if count == 1 {
+				first = time.Since(start).Seconds() * 1000
+			}
+			tail += text
+			var s strings.Builder
+			for len(tail) > 0 && utf8.FullRuneInString(tail) {
+				c, n := utf8.DecodeRuneInString(tail)
+				s.WriteRune(c)
+				tail = tail[n:]
+			}
+			answer += s.String()
+			if q.Stream && s.Len() > 0 {
+				send(map[string]any{"content": s.String()}, nil)
+			}
+		})
+	}
 	if e != nil {
 		active.close()
 		active = nil
@@ -415,6 +438,6 @@ func chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res := packet(map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": answer}, "finish_reason": "length"}, "chat.completion")
-	res["usage"] = map[string]int{"prompt_tokens": len(ids), "completion_tokens": count, "total_tokens": len(ids) + count}
+	res["usage"] = map[string]int{"prompt_tokens": promptCount, "completion_tokens": count, "total_tokens": promptCount + count}
 	respond(w, 200, res)
 }
