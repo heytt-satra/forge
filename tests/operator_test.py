@@ -52,7 +52,7 @@ class Reconcile(unittest.TestCase):
         for path in pathlib.Path('models').glob('*.config'):
             d,h,g,m,l,v=map(int,path.read_text().split()[:6])
             count=2*d*v+l*(2*d+2*d*d+2*d*(d//h)*g+3*d*m)+d
-            self.assertEqual(c.NAMES[count][0],path.stem)
+            self.assertEqual(c.NAMES[count][0],'small' if path.stem=='code' else path.stem)
 
 if __name__=='__main__':
     unittest.main()

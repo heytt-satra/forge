@@ -21,6 +21,7 @@ import (
 )
 
 type Version struct {
+	Preset               string
 	ID                   string
 	Bits                 int
 	Loss, ProbeMS, Bytes float64
@@ -88,7 +89,7 @@ func launch(v Version) (*Backend, error) {
 		}
 		b.dict = append(b.dict, b.dict[pair[0]]+b.dict[pair[1]])
 	}
-	b.Env = append(os.Environ(), "FORGE_BITS="+strconv.Itoa(v.Bits), "FORGE_MB=64")
+	b.Env = append(os.Environ(), "FORGE_BITS="+strconv.Itoa(v.Bits), "FORGE_MB="+strconv.Itoa(plan(v.Preset).ServeMB))
 	b.Stderr = os.Stderr
 	b.in, e = b.StdinPipe()
 	if e != nil {
@@ -138,17 +139,18 @@ func evaluate(v Version) (Version, *Backend, error) {
 	j := state.jobs[v.ID]
 	var baseline float64
 	if j != nil && j.Status == "ready" && len(j.History) > 0 {
+		v.Preset = j.Preset
 		baseline = j.History[len(j.History)-1]["validation"]
 	}
 	free := state.gpu.Free
 	state.Unlock()
-	if baseline == 0 || free < 384 {
+	if baseline == 0 || free < float64(plan(v.Preset).ServeMB+320) {
 		return v, nil, errors.New("model not ready or insufficient free GPU memory")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	c := child(ctx, "build/forge", "eval", root+"/"+v.ID)
-	c.Env = append(os.Environ(), "FORGE_BITS="+strconv.Itoa(v.Bits), "FORGE_MB=64")
+	c.Env = append(os.Environ(), "FORGE_BITS="+strconv.Itoa(v.Bits), "FORGE_MB="+strconv.Itoa(plan(v.Preset).ServeMB))
 	data, e := c.Output()
 	if e != nil {
 		return v, nil, errors.New("evaluation failed")
@@ -361,8 +363,8 @@ func chat(w http.ResponseWriter, r *http.Request) {
 		parts = append(parts, m.Content)
 	}
 	ids := active.encode(strings.Join(parts, "\n"))
-	if len(ids) == 0 || len(ids)+q.Max-1 > 32 {
-		fail(w, 400, "prompt and output exceed 32-token context")
+	if len(ids) == 0 || len(ids)+q.Max-1 > plan(v.Preset).Context {
+		fail(w, 400, "prompt and output exceed model context")
 		return
 	}
 	id := fmt.Sprintf("chatcmpl-%x", start.UnixNano())

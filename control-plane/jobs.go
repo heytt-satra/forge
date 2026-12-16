@@ -29,7 +29,20 @@ import (
 const root = "runs/registry"
 
 type Metric map[string]float64
+type Plan struct {
+	Preset                                     string
+	Steps, Context, TrainMB, ServeMB, Interval int
+}
+
+func plan(name string) Plan {
+	if name == "code" {
+		return Plan{"code", 512, 256, 1024, 512, 32}
+	}
+	return Plan{"tiny", 200, 32, 64, 64, 10}
+}
+
 type Job struct {
+	Plan
 	ID, Digest, Status, Created, Error string
 	Priority, Attempts                 int
 	History                            []Metric
@@ -125,6 +138,7 @@ func resume() {
 		if e != nil || json.Unmarshal(b, &j) != nil || path != dir(&j)+"/job.json" {
 			log.Fatal("invalid registry ", path)
 		}
+		j.Plan = plan(j.Preset)
 		if j.Status == "running" {
 			j.Status = "queued"
 			save(&j)
@@ -136,7 +150,7 @@ func worker() {
 	for range state.wake {
 		state.Lock()
 		j := next()
-		if j == nil || !state.gpu.Available || state.gpu.Free < 640 {
+		if j == nil || !state.gpu.Available || state.gpu.Free < float64(j.TrainMB+576) {
 			state.Unlock()
 			continue
 		}
@@ -171,13 +185,13 @@ func worker() {
 func train(ctx context.Context, j *Job) error {
 	path := dir(j)
 	if _, e := os.Stat(path + "/manifest.json"); e != nil {
-		c := child(ctx, "python3", "training/prepare.py", path+"/source", path)
+		c := child(ctx, "python3", "training/prepare.py", path+"/source", path, strconv.Itoa(j.Context))
 		if out, err := c.CombinedOutput(); err != nil {
 			return fmt.Errorf("validation: %s", out)
 		}
 	}
-	c := child(ctx, "build/forge", "train", path, "200", "10")
-	c.Env = append(os.Environ(), "FORGE_MB=64")
+	c := child(ctx, "build/forge", "train", path, strconv.Itoa(j.Steps), strconv.Itoa(j.Interval))
+	c.Env = append(os.Environ(), "FORGE_MB="+strconv.Itoa(j.TrainMB))
 	out, e := c.StdoutPipe()
 	if e != nil {
 		return e
@@ -209,7 +223,7 @@ func train(ctx context.Context, j *Job) error {
 	if e = scanner.Err(); e != nil {
 		return e
 	}
-	if len(j.History) == 0 || j.History[len(j.History)-1]["step"] != 200 {
+	if len(j.History) == 0 || j.History[len(j.History)-1]["step"] != float64(j.Steps) {
 		return errors.New("incomplete history")
 	}
 	return nil
@@ -218,6 +232,15 @@ func upload(w http.ResponseWriter, r *http.Request) {
 	raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<20))
 	if e != nil || len(raw) < 512 || !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
 		fail(w, 400, "expected 512 bytes to 4 MiB")
+		return
+	}
+	preset := r.URL.Query().Get("preset")
+	if preset != "" && preset != "tiny" && preset != "code" {
+		fail(w, 400, "invalid model preset")
+		return
+	}
+	if preset == "code" && len(raw) < 8192 {
+		fail(w, 400, "code preset needs at least 8 KiB of text")
 		return
 	}
 	priority, err := strconv.Atoi(r.URL.Query().Get("priority"))
@@ -246,9 +269,9 @@ func upload(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "entropy")
 		return
 	}
-	j := &Job{ID: hex.EncodeToString(id), Status: "queued", Created: time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z"), Priority: priority, Digest: fmt.Sprintf("%x", sha256.Sum256(raw))}
+	j := &Job{Plan: plan(preset), ID: hex.EncodeToString(id), Status: "queued", Created: time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z"), Priority: priority, Digest: fmt.Sprintf("%x", sha256.Sum256(raw))}
 	path := dir(j)
-	config, e := os.ReadFile("models/tiny.config")
+	config, e := os.ReadFile("models/" + j.Preset + ".config")
 	if e != nil || os.Mkdir(path, 0700) != nil || os.WriteFile(path+"/config", config, 0600) != nil || os.WriteFile(path+"/source", raw, 0600) != nil {
 		fail(w, 500, "storage")
 		return

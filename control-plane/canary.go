@@ -83,7 +83,7 @@ func sample(ctx context.Context, prompt string, n, k, seed int) (string, int, st
 		return "", 0, "", 0, false
 	}
 	ids := c.backend.encode(prompt)
-	if len(ids) == 0 || len(ids)+n-1 > 32 {
+	if len(ids) == 0 || len(ids)+n-1 > plan(c.Candidate.Preset).Context {
 		return "", 0, "", 0, false
 	}
 	c.Seen++
