@@ -1,6 +1,6 @@
 #pragma once
-#include <cstring>
 #include "../models/decoder.cuh"
+#include <cstring>
 namespace forge {
 using namespace std;
 struct Header {
@@ -8,8 +8,11 @@ struct Header {
   Config c;
   int step = 0, seed = 42, total = 0, accum = 1;
   float rate = .003f;
+  // Previously padding. Only v3 interprets this word.
+  float scale = 0;
   uint64_t data = 0;
 };
+static_assert(sizeof(Header) == 64);
 inline uint64_t digest(const void *p, size_t n,
                        uint64_t a = 14695981039346656037ULL) {
   auto bytes = static_cast<const unsigned char *>(p);
@@ -33,10 +36,14 @@ inline void transfer(const string &file, Header &h, Decoder &model, bool save,
   };
   Header hh = h;
   io(&hh, sizeof(hh));
-  if (hh.magic != h.magic || memcmp(&hh.c, &h.c, sizeof(Config)) ||
-      hh.data != h.data || hh.total != h.total || hh.rate != h.rate ||
-      hh.accum != h.accum || hh.seed != h.seed || hh.step < 0 ||
-      hh.step > h.total)
+  if (hh.magic == 0x464f5232)
+    hh.scale = 0;
+  else if (hh.magic != 0x464f5233 || !isfinite(hh.scale) ||
+           (hh.scale != -1 && (hh.scale < 1 || hh.scale > 16777216)))
+    throw runtime_error("invalid precision state");
+  if (memcmp(&hh.c, &h.c, sizeof(Config)) || hh.data != h.data ||
+      hh.total != h.total || hh.rate != h.rate || hh.accum != h.accum ||
+      hh.seed != h.seed || hh.step < 0 || hh.step > h.total)
     throw runtime_error("checkpoint/config mismatch");
   h = hh;
   for (auto group : {&model.w, &model.m, &model.v}) {

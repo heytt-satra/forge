@@ -1,0 +1,2 @@
+{"step":1,"parameters":126352128,"loss":5.98035145,"validation":5.59476948,"perplexity":269.015629,"grad_norm":15.8967104,"lr":0.000300000014,"tokens":2048,"tokens_s":250.007904,"loss_scale":1,"overflow_retries":0,"peak_bytes":3503202304,"fragmentation":0.251102731}
+{"step":2,"parameters":126352128,"loss":5.63088942,"validation":5.05556464,"perplexity":156.893094,"grad_norm":10.0096645,"lr":0.000165000005,"tokens":4096,"tokens_s":240.105121,"loss_scale":1,"overflow_retries":0,"peak_bytes":3503202304,"fragmentation":0.251102731}

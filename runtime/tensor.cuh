@@ -1,4 +1,5 @@
 #pragma once
+#include "../cuda/mixed.cuh"
 #include "../cuda/precision.cuh"
 #include "../cuda/register.cuh"
 #include "pool.cuh"
@@ -17,6 +18,8 @@ inline int blocks(int n) { return (n + 255) / 256; }
 struct Tape {
   Pool &pool;
   bool training;
+  Precision precision = Precision::FP32;
+  float loss_scale = 1;
   std::vector<std::function<void()>> nodes;
   Tape(Pool &p, bool train) : pool(p), training(train) {}
   Tensor make(int m, int n) {
@@ -58,6 +61,16 @@ struct Tape {
       else
         w4_gemm<<<blocks(m * n), 256>>>(a.x(), (unsigned char *)w.x(),
                                         w.scales.get(), y.x(), m, k, n);
+      return y;
+    }
+    auto fmt = precision;
+    if (fmt != Precision::FP32 && !(m % 16 || n % 16 || k % 16)) {
+      mixed_project<false, false>(fmt, a.x(), w.x(), y.x(), m, k, n);
+      if (training)
+        nodes.emplace_back([=] {
+          mixed_project<false, true>(fmt, y.g(), w.x(), a.g(), m, n, k);
+          mixed_project<true, false>(fmt, a.x(), y.g(), w.g(), k, m, n);
+        });
       return y;
     }
     dim3 b(16, 16);
@@ -140,7 +153,7 @@ struct Tape {
     if (training)
       nodes.emplace_back([=] {
         nll_back<<<blocks(a.n()), 256>>>(a.g(), a.x(), logz.get(), ids, a.n(),
-                                         a.cols, 1.f / (t * accum));
+                                         a.cols, loss_scale / (t * accum));
       });
     std::vector<float> cpu(t);
     CU(cudaMemcpy(cpu.data(), losses.get(), 4 * t, cudaMemcpyDeviceToHost));

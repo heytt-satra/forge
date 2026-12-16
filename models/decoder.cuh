@@ -93,28 +93,67 @@ struct Decoder {
       a.bits = bits;
     }
   }
+  bool checkpoint = false;
+  Tensor layer(Tape &t, Tensor x, int b, int start, Cache *cache) {
+    int i = b * 9 + 1, d = c.width / c.heads;
+    auto a = t.norm(x, w[i++]);
+    auto q = t.rope(t.linear(a, w[i++]), d, start);
+    auto k = t.rope(t.linear(a, w[i++]), d, start);
+    auto val = t.linear(a, w[i++]);
+    auto o = t.attention(q, k, val, c.heads, c.groups, start,
+                         cache ? cache->k[b].get() : nullptr,
+                         cache ? cache->v[b].get() : nullptr);
+    x = t.binary(x, t.linear(o, w[i++]));
+    a = t.norm(x, w[i++]);
+    auto gate = t.linear(a, w[i++]);
+    auto up = t.linear(a, w[i++]);
+    x = t.binary(x, t.linear(t.binary(gate, up, true), w[i++]));
+    return x;
+  }
   Tensor forward(Tape &t, int *ids, int len, int start = 0,
                  Cache *cache = nullptr) {
     if (start < 0 || len < 1 || len > c.context - start || (start && !cache) ||
         (t.training && cache))
       throw std::invalid_argument("context");
     auto x = t.embed(w[0], ids, len);
-    int i = 1, d = c.width / c.heads;
+    int i = 1 + 9 * c.layers;
     for (int b = 0; b < c.layers; b++) {
-      auto a = t.norm(x, w[i++]);
-      auto q = t.rope(t.linear(a, w[i++]), d, start);
-      auto k = t.rope(t.linear(a, w[i++]), d, start);
-      auto val = t.linear(a, w[i++]);
-      auto o = t.attention(q, k, val, c.heads, c.groups, start,
-                           cache ? cache->k[b].get() : nullptr,
-                           cache ? cache->v[b].get() : nullptr);
-      x = t.binary(x, t.linear(o, w[i++]));
-      a = t.norm(x, w[i++]);
-      auto gate = t.linear(a, w[i++]);
-      auto up = t.linear(a, w[i++]);
-      x = t.binary(x, t.linear(t.binary(gate, up, true), w[i++]));
+      if (!checkpoint || !t.training) {
+        x = layer(t, x, b, start, cache);
+        continue;
+      }
+      // Retain only boundary tensors. The inner tape rebuilds each layer once
+      // in reverse order and accumulates into the original input gradient.
+      Tape light(pool, false);
+      light.precision = t.precision;
+      auto y = layer(light, x, b, 0, nullptr);
+      y.grad = pool.get(y.n());
+      y.zero();
+      auto fmt = t.precision;
+      t.nodes.emplace_back([this, x, y, b, fmt] {
+        Tape replay(pool, true);
+        replay.precision = fmt;
+        auto out = layer(replay, x, b, 0, nullptr);
+        CU(cudaMemcpyAsync(out.g(), y.g(), y.n() * 4,
+                           cudaMemcpyDeviceToDevice));
+        replay.backward();
+      });
+      x = y;
     }
     return t.linear(t.norm(x, w[i]), w[i + 1]);
+  }
+  bool finite_gradients(float scale) {
+    auto flag = pool.get(1);
+    CU(cudaMemsetAsync(flag.get(), 0, 4));
+    for (auto &a : w)
+      unscale<<<blocks(a.n()), 256>>>(a.g(), (int *)flag.get(), 1.f / scale,
+                                      a.n());
+    int overflow = 0;
+    CU(cudaMemcpy(&overflow, flag.get(), 4, cudaMemcpyDeviceToHost));
+    if (overflow)
+      for (auto &a : w)
+        a.zero();
+    return !overflow;
   }
   float optimize(int step, float lr) {
     auto s = pool.get(1);

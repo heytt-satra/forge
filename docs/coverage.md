@@ -4,10 +4,10 @@ This is the single-GPU prerelease. The following distinctions matter when planni
 
 | Area | Verified here | Remaining |
 |---|---|---|
-| CUDA | 31 kernel definitions, custom FP32 forward/backward, allocation and spill tests, standalone PTX MMA, INT8/INT4 weight-only serving | Integrated Tensor Core and mixed-precision training, graphs, persistent kernels, multi-GPU collectives |
+| CUDA | 32 kernel definitions, custom FP32 forward/backward, allocation and spill tests, integrated FP16 and BF16 PTX MMA, INT8/INT4 weight-only serving | Graphs, persistent kernels, multi-GPU collectives |
 | Numerical correctness | Whole-vector tiny-model gradients, 200-step PyTorch comparison, KV equivalence, memcheck on dump and primitives | More architectures and dtypes, sanitizer coverage of every path, independent large-model validation |
 | Throughput | Alternating SGEMM pairs, 5% median gate, loopback serving samples | Stable 80% cuBLAS across selected shapes, controlled power, Nsight hardware counters and matched serving baselines |
-| Training | 31K and 12.84M from scratch, 2,048-token shape exercised, clipping, accumulation, learning-rate schedule, AdamW, resumable moments | Full 126M training, activation checkpointing, distillation, LoRA, distributed data parallelism |
+| Training | 31K and 12.84M from scratch, 2,048-token shape exercised, clipping, accumulation, learning-rate schedule, AdamW, resumable moments | Extended 126M training, distillation, LoRA, distributed data parallelism |
 | Service | Durable local queue, priority preemption, model replacement, bounded requests, streaming, contiguous KV cache, automatic canary fallback | Paged prefix sharing, continuous batching, speculative decoding, concurrent production model catalog, pretrained import, gRPC |
 | Deployment | Non-root local Docker target on WSL GPU, Helm render and controller test doubles, Terraform validation, opt-in self-hosted workflow | Live Kubernetes reconciliation and GPU placement, distributed leases, full source image and CI security scan validation |
 | Operations | Local SHA-256 manifests, registry, Prometheus endpoint, alert definitions, React dashboard, NVIDIA telemetry | External MLflow, DVC, MinIO, PostgreSQL, Argo, Grafana provisioning, DCGM, OpenTelemetry, eBPF and NUMA profiling |

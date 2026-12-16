@@ -28,6 +28,25 @@ int main(int argc, char **argv) try {
   string ck = dir + "state.bin";
   if (op != "dump" && filesystem::exists(ck))
     transfer(ck, h, model, false);
+  string fmt = getenv("FORGE_PRECISION") ? getenv("FORGE_PRECISION") : "";
+  if (h.step && training) {
+    string saved = h.scale < 0 ? "bf16" : h.scale > 0 ? "fp16" : "fp32";
+    if (!fmt.empty() && fmt != saved)
+      throw runtime_error("checkpoint precision mismatch");
+    fmt = saved;
+  } else if (training && !fmt.empty() && fmt != "fp32") {
+    if (fmt != "fp16" && fmt != "bf16")
+      throw runtime_error("unknown precision");
+    h.magic = 0x464f5233;
+    h.scale = fmt == "bf16" ? -1.f : 1024.f;
+    if (fmt == "fp16" && getenv("FORGE_INITIAL_SCALE")) {
+      h.scale = stof(getenv("FORGE_INITIAL_SCALE"));
+      if (!(h.scale >= 1 && h.scale <= 16777216))
+        throw runtime_error("invalid scale");
+    }
+  }
+  model.checkpoint =
+      getenv("FORGE_RECOMPUTE") && string(getenv("FORGE_RECOMPUTE")) == "1";
   if (!training) {
     if (!h.step)
       throw runtime_error("missing model");
@@ -43,6 +62,12 @@ int main(int argc, char **argv) try {
     copy_n(data.data() + offset, T + 1, host.data);
     CU(cudaMemcpyAsync(ids, host.data, 4 * (T + 1), cudaMemcpyHostToDevice));
     Tape tape(pool, back);
+    if (back) {
+      tape.precision = h.scale < 0   ? Precision::BF16
+                       : h.scale > 0 ? Precision::FP16
+                                     : Precision::FP32;
+      tape.loss_scale = max(1.f, h.scale);
+    }
     auto logits = model.forward(tape, ids, T);
     float loss = tape.loss(logits, ids + 1, back ? h.accum : 1);
     if (back)
@@ -60,6 +85,8 @@ int main(int argc, char **argv) try {
   }
   if (op == "dump") {
     float loss = batch(train, 0, true);
+    if (!model.finite_gradients(max(1.f, h.scale)))
+      throw runtime_error("overflow in probe");
     transfer(dir + "probe.bin", h, model, true, true);
     cout << loss << endl;
     return 0;
@@ -67,7 +94,7 @@ int main(int argc, char **argv) try {
   int stop = argc > 3 ? min(stoi(argv[3]), h.total) : h.total;
   int interval = argc > 4 ? max(1, stoi(argv[4])) : 25;
   auto start = chrono::steady_clock::now();
-  int first = h.step;
+  int first = h.step, retries = 0;
   for (int step = h.step + 1; step <= stop; step++) {
     float loss = 0;
     for (int j = 0; j < h.accum; j++) {
@@ -75,6 +102,16 @@ int main(int argc, char **argv) try {
       size_t offset = rng() % (train.size() - T);
       loss += batch(train, offset, true) / h.accum;
     }
+    if (h.scale != 0 && !model.finite_gradients(max(1.f, h.scale))) {
+      if (h.scale <= 1)
+        throw runtime_error("nonfinite gradient at minimum scale");
+      h.scale = max(1.f, h.scale * .5f);
+      retries++;
+      step--;
+      continue;
+    }
+    if (h.scale > 0 && step % 64 == 0)
+      h.scale = min(65536.f, h.scale * 2);
     float lr =
         h.rate * (.55f + .45f * cosf(3.14159265f * (step - 1) / h.total));
     float norm = model.optimize(step, lr);
@@ -94,6 +131,8 @@ int main(int argc, char **argv) try {
            << ",\"perplexity\":" << exp(val) << ",\"grad_norm\":" << norm
            << ",\"lr\":" << lr << ",\"tokens\":" << int64_t(step) * h.accum * T
            << ",\"tokens_s\":" << double(step - first) * T * h.accum / sec
+           << ",\"loss_scale\":" << max(1.f, h.scale)
+           << ",\"overflow_retries\":" << retries
            << ",\"peak_bytes\":" << pool.peak
            << ",\"fragmentation\":" << pool.fragmentation() << "}" << endl;
     }
