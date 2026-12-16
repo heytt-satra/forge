@@ -1,4 +1,5 @@
 #include "../inference/decode.cuh"
+#include "adapt.cuh"
 #include "state.cuh"
 #include <chrono>
 #include <cstring>
@@ -23,12 +24,38 @@ int main(int argc, char **argv) try {
   h.data = digest(valid.data(), valid.size() * 4,
                   digest(train.data(), train.size() * 4));
   Pool pool(getenv("FORGE_MB") ? stoi(getenv("FORGE_MB")) : 256);
-  bool training = op == "train" || op == "dump";
-  Decoder model(pool, c, training, h.seed);
+  bool adapt = op == "adapt", distill = op == "distill",
+       tuning = adapt || distill;
+  if (tuning && (argc != 5 || getenv("FORGE_RING") ||
+                 filesystem::exists(dir + "state.bin")))
+    throw runtime_error("tune requires a fresh run, a source and rank");
+  bool training = op == "train" || op == "dump" || tuning;
+  Decoder model(pool, c, training && !adapt, h.seed);
+  unique_ptr<Adapter> adapter;
+  unique_ptr<Decoder> teacher;
+  if (tuning) {
+    string base = argv[3];
+    Header source = checkpoint_header(base);
+    if (source.c.vocab != c.vocab || source.c.context < c.context)
+      throw runtime_error("source shape");
+    if (adapt) {
+      if (memcmp(&source.c, &c, sizeof(c)))
+        throw runtime_error("base model layout");
+      transfer(base + "/state.bin", source, model, false);
+      adapter = make_unique<Adapter>(model, stoi(argv[4]));
+    } else {
+      teacher = make_unique<Decoder>(pool, source.c, false, source.seed);
+      transfer(base + "/state.bin", source, *teacher, false);
+    }
+  }
   string ck = dir + "state.bin";
   if (op != "dump" && filesystem::exists(ck))
     transfer(ck, h, model, false);
   string fmt = getenv("FORGE_PRECISION") ? getenv("FORGE_PRECISION") : "";
+  if (training && h.magic == 0x464f5234)
+    throw runtime_error("merged inference artifact cannot resume training");
+  if (adapt && !fmt.empty() && fmt != "fp32")
+    throw runtime_error("LoRA uses FP32");
   if (h.step && training) {
     string saved = h.scale < 0 ? "bf16" : h.scale > 0 ? "fp16" : "fp32";
     if (!fmt.empty() && fmt != saved)
@@ -69,7 +96,11 @@ int main(int argc, char **argv) try {
       tape.loss_scale = max(1.f, h.scale);
     }
     auto logits = model.forward(tape, ids, T);
-    float loss = tape.loss(logits, ids + 1, back ? h.accum : 1);
+    Tape frozen(pool, false);
+    Tensor target{};
+    if (teacher && back)
+      target = teacher->forward(frozen, ids, T);
+    float loss = tape.loss(logits, ids + 1, back ? h.accum : 1, target.x());
     if (back)
       tape.backward();
     return loss;
@@ -92,8 +123,8 @@ int main(int argc, char **argv) try {
     return 0;
   }
   Ring ring(model.count, h.accum);
-  int stop = argc > 3 ? min(stoi(argv[3]), h.total) : h.total;
-  int interval = argc > 4 ? max(1, stoi(argv[4])) : 25;
+  int stop = !tuning && argc > 3 ? min(stoi(argv[3]), h.total) : h.total;
+  int interval = !tuning && argc > 4 ? max(1, stoi(argv[4])) : 25;
   auto start = chrono::steady_clock::now();
   int first = h.step, retries = 0;
   for (int step = h.step + 1; step <= stop; step++) {
@@ -116,7 +147,10 @@ int main(int argc, char **argv) try {
       h.scale = min(65536.f, h.scale * 2);
     float lr =
         h.rate * (.55f + .45f * cosf(3.14159265f * (step - 1) / h.total));
-    float norm = model.optimize(step, lr, &ring);
+    float norm = adapter ? Decoder::update(pool, adapter->weights, adapter->m,
+                                           adapter->v, step, lr)
+                         : Decoder::update(pool, model.w, model.m, model.v,
+                                           step, lr, &ring);
     h.step = step;
     if (ring.rank == 0 && (step == 1 || step % interval == 0 || step == stop)) {
       double val = 0;
@@ -125,10 +159,19 @@ int main(int argc, char **argv) try {
         val += batch(valid, j * T, false) / samples;
       if (val > 80)
         throw runtime_error("diverged");
-      transfer(ck, h, model, true);
+      if (!tuning || step == stop) {
+        if (adapter)
+          adapter->merge(dir + "adapter.bin");
+        if (tuning) {
+          h.magic = 0x464f5234;
+          h.scale = 0;
+        }
+        transfer(ck, h, model, true);
+      }
       double sec =
           chrono::duration<double>(chrono::steady_clock::now() - start).count();
       cout << "{\"step\":" << step << ",\"parameters\":" << model.count
+           << ",\"trainable\":" << (adapter ? adapter->parameters : model.count)
            << ",\"loss\":" << loss << ",\"validation\":" << val
            << ",\"perplexity\":" << exp(val) << ",\"grad_norm\":" << norm
            << ",\"lr\":" << lr << ",\"tokens\":" << int64_t(step) * h.accum * T

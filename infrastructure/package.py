@@ -37,7 +37,7 @@ with tarfile.open(archive,'w:gz',compresslevel=3) as tar:
         tar.addfile(info,io.BytesIO(content))
     for name in ['build/gateway','build/forge']:
         add(name,Path(name).read_bytes(),0o755)
-    for pattern in ['Start-Forge.ps1','README.md','docs/*.md','docs/dashboard.png','benchmarks/*.csv','benchmarks/*.json*','benchmarks/*.sh','benchmarks/*.py','training/prepare.py',
+    for pattern in ['Start-Forge.ps1','README.md','docs/*.md','docs/dashboard.png','benchmarks/*.csv','benchmarks/*.json*','benchmarks/*.sh','benchmarks/*.py','training/prepare.py','training/tune.py','distributed/launch.py',
                     'training/corpus.txt','models/*.config','dashboard/dist/index.html',
                     'dashboard/dist/mark.svg','dashboard/dist/assets/*.js','dashboard/dist/assets/*.css']:
         for file in sorted(Path('.').glob(pattern)):

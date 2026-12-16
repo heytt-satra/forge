@@ -94,13 +94,16 @@ struct Decoder {
       a.bits = bits;
     }
   }
+  std::function<Tensor(Tape &, Tensor, int)> adapter;
   bool checkpoint = false;
   Tensor layer(Tape &t, Tensor x, int b, int start, Cache *cache) {
     int i = b * 9 + 1, d = c.width / c.heads;
     auto a = t.norm(x, w[i++]);
-    auto q = t.rope(t.linear(a, w[i++]), d, start);
+    auto q = t.rope(adapter ? adapter(t, a, i) : t.linear(a, w[i]), d, start);
+    i++;
     auto k = t.rope(t.linear(a, w[i++]), d, start);
-    auto val = t.linear(a, w[i++]);
+    auto val = adapter ? adapter(t, a, i) : t.linear(a, w[i]);
+    i++;
     auto o = t.attention(q, k, val, c.heads, c.groups, start,
                          cache ? cache->k[b].get() : nullptr,
                          cache ? cache->v[b].get() : nullptr);
@@ -157,7 +160,9 @@ struct Decoder {
         a.zero();
     return !overflow;
   }
-  float optimize(int step, float lr, Ring *ring = nullptr) {
+  static float update(Pool &pool, std::vector<Tensor> &w,
+                      std::vector<Tensor> &m, std::vector<Tensor> &v, int step,
+                      float lr, Ring *ring = nullptr) {
     auto s = pool.get(1);
     CU(cudaMemsetAsync(s.get(), 0, 4));
     for (auto &a : w)

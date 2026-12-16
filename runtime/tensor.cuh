@@ -42,7 +42,7 @@ struct Tape {
   Tensor embed(Tensor w, int *ids, int t) {
     auto a = make(t, w.cols);
     lookup<<<blocks(a.n()), 256>>>(a.x(), w.x(), ids, a.n(), a.cols);
-    if (training)
+    if (training && w.g())
       nodes.emplace_back([=] {
         lookup_back<<<blocks(a.n()), 256>>>(w.g(), a.g(), ids, a.n(), a.cols);
       });
@@ -70,7 +70,8 @@ struct Tape {
       if (training)
         nodes.emplace_back([=] {
           mixed_project<false, true>(fmt, y.g(), w.x(), a.g(), m, n, k);
-          mixed_project<true, false>(fmt, a.x(), y.g(), w.g(), k, m, n);
+          if (w.g())
+            mixed_project<true, false>(fmt, a.x(), y.g(), w.g(), k, m, n);
         });
       return y;
     }
@@ -80,8 +81,9 @@ struct Tape {
       nodes.emplace_back([=] {
         gemm<false, true, true><<<dim3((k + 15) / 16, (m + 15) / 16), b>>>(
             y.g(), w.x(), a.g(), m, n, k);
-        gemm<true, false, true><<<dim3((n + 15) / 16, (k + 15) / 16), b>>>(
-            a.x(), y.g(), w.g(), k, m, n);
+        if (w.g())
+          gemm<true, false, true><<<dim3((n + 15) / 16, (k + 15) / 16), b>>>(
+              a.x(), y.g(), w.g(), k, m, n);
       });
     return y;
   }
@@ -150,11 +152,16 @@ struct Tape {
       });
     return y;
   }
-  float loss(Tensor a, int *ids, int accum) {
+  float loss(Tensor a, int *ids, int accum, const float *teacher = nullptr) {
     int t = a.rows;
     auto losses = pool.get(t), logz = pool.get(t);
     nll<<<t, 32>>>(losses.get(), logz.get(), a.x(), ids, a.cols);
-    if (training)
+    if (teacher) {
+      if (!training)
+        throw std::logic_error("teacher on evaluation");
+      distill_loss<<<t, 32>>>(losses.get(), a.g(), a.x(), teacher, ids,
+                              logz.get(), a.cols, loss_scale / (t * accum));
+    } else if (training)
       nodes.emplace_back([=] {
         nll_back<<<blocks(a.n()), 256>>>(a.g(), a.x(), logz.get(), ids, a.n(),
                                          a.cols, loss_scale / (t * accum));

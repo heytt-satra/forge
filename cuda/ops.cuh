@@ -91,7 +91,8 @@ __global__ void rms_back(float *dx, float *dw, const float *x, const float *w,
         proj = warp_sum(b) * inv * inv / d;
   for (int j = t; j < d; j += 32) {
     dx[i + j] += inv * (w[j] * g[i + j] - proj * x[i + j]);
-    atomicAdd(dw + j, g[i + j] * x[i + j] * inv);
+    if (dw)
+      atomicAdd(dw + j, g[i + j] * x[i + j] * inv);
   }
 }
 template <bool BACK>
@@ -179,6 +180,29 @@ __global__ void nll_back(float *dx, const float *x, const float *logz,
   IDX;
   if (i < n)
     dx[i] += scale * (expf(x[i] - logz[i / d]) - float(i % d == target[i / d]));
+}
+// Equal mixture of hard-label and teacher cross-entropy, temperature one.
+__global__ void distill_loss(float *losses, float *gradient,
+                             const float *logits, const float *teacher,
+                             const int *target, const float *logz, int d,
+                             float scale) {
+  int row = blockIdx.x, l = threadIdx.x, start = row * d;
+  float m = -INFINITY, z = 0, soft = 0;
+  for (int j = l; j < d; j += 32)
+    m = fmaxf(m, teacher[start + j]);
+  m = warp_max(m);
+  for (int j = l; j < d; j += 32)
+    z += expf(teacher[start + j] - m);
+  float norm = m + logf(warp_sum(z));
+  for (int j = l; j < d; j += 32) {
+    int i = start + j;
+    float p = expf(teacher[i] - norm), logp = logits[i] - logz[row];
+    gradient[i] = scale * (expf(logp) - .5f * (p + float(j == target[row])));
+    soft -= p * logp;
+  }
+  soft = warp_sum(soft);
+  if (!l)
+    losses[row] = .5f * (losses[row] + soft);
 }
 __global__ void sum_squares(float *s, const float *g, int n) {
   IDX;

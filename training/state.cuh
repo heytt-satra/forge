@@ -36,7 +36,7 @@ inline void transfer(const string &file, Header &h, Decoder &model, bool save,
   };
   Header hh = h;
   io(&hh, sizeof(hh));
-  if (hh.magic == 0x464f5232)
+  if (hh.magic == 0x464f5232 || hh.magic == 0x464f5234)
     hh.scale = 0;
   else if (hh.magic != 0x464f5233 || !isfinite(hh.scale) ||
            (hh.scale != -1 && (hh.scale < 1 || hh.scale > 16777216)))
@@ -56,7 +56,7 @@ inline void transfer(const string &file, Header &h, Decoder &model, bool save,
       float *dev = group->empty() ? nullptr : group->at(i).x();
       if (gradients && group == &model.m)
         dev = a.g();
-      if (save)
+      if (save && dev)
         CU(cudaMemcpy(cpu.data(), dev, n * 4, cudaMemcpyDeviceToHost));
       io(cpu.data(), n * 4);
       if (!save && dev)

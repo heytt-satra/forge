@@ -11,6 +11,7 @@ make prepare RUN="$run"
 python3 tests/reference.py "$run" --curve "$run/curve.jsonl"
 python3 tests/recovery.py
 python3 tests/precision.py
+python3 tests/tuning.py "$run"
 python3 tests/distributed.py
 MEMCHECK=1 python3 tests/paged.py "$run"
 for bits in 32 8 4; do
