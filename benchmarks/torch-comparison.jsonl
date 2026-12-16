@@ -1,0 +1,9 @@
+{"step": 1, "torch_validation": 6.032999038696289, "cuda_validation": 6.03299904}
+{"step": 25, "torch_validation": 4.53373122215271, "cuda_validation": 4.53373814}
+{"step": 50, "torch_validation": 3.8031972646713257, "cuda_validation": 3.80320334}
+{"step": 75, "torch_validation": 3.205164670944214, "cuda_validation": 3.20516956}
+{"step": 100, "torch_validation": 2.8964229822158813, "cuda_validation": 2.89642906}
+{"step": 125, "torch_validation": 2.7720725536346436, "cuda_validation": 2.77207923}
+{"step": 150, "torch_validation": 2.6701420545578003, "cuda_validation": 2.67014921}
+{"step": 175, "torch_validation": 2.6076583862304688, "cuda_validation": 2.60766459}
+{"step": 200, "torch_validation": 2.5765832662582397, "cuda_validation": 2.57658982}

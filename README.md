@@ -43,3 +43,5 @@ Use a fresh RUN path for a fresh experiment. Config fields are width, query head
 12. Build the React and TypeScript console with make ui (Node 22 and npm). Start build/gateway and open http://127.0.0.1:8787. Select New run, choose a licensed UTF-8 file or the sample, then Open on a ready run and Evaluate & deploy. The Playground sends real completions. Hover over the chart to inspect checkpoints. Telemetry comes from nvidia-smi and /metrics.
 
 ![Local workspace with two trained versions](docs/dashboard.png)
+
+13. Reproduce the full optimizer comparison with python tests/reference.py runs/tiny --curve benchmarks/4050-tiny.jsonl. The [nine validation checkpoints](benchmarks/torch-comparison.jsonl) stayed within 0.00001 absolute loss of the independent AdamW run. Compare the [register-tiled results and profiling limitations](docs/kernel-notes.md). There are now 31 CUDA kernel definitions, including standalone primitives.

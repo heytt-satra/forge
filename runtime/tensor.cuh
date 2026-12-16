@@ -1,6 +1,6 @@
 #pragma once
-#include "../cuda/ops.cuh"
 #include "../cuda/precision.cuh"
+#include "../cuda/register.cuh"
 #include "pool.cuh"
 #include <functional>
 namespace forge {
@@ -61,8 +61,7 @@ struct Tape {
       return y;
     }
     dim3 b(16, 16);
-    gemm<false, false, false><<<dim3((n + 15) / 16, (m + 15) / 16), b>>>(
-        a.x(), w.x(), y.x(), m, k, n);
+    project(a.x(), w.x(), y.x(), m, k, n);
     if (training)
       nodes.emplace_back([=] {
         gemm<false, true, true><<<dim3((k + 15) / 16, (m + 15) / 16), b>>>(

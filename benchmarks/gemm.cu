@@ -1,4 +1,4 @@
-#include "../cuda/ops.cuh"
+#include "../cuda/register.cuh"
 #include "../runtime/pool.cuh"
 #include <cublas_v2.h>
 #include <random>
@@ -33,8 +33,7 @@ int main() {
       CU(cudaEventRecord(a));
       for (int i = 0; i < 20; i++) {
         if (custom)
-          gemm<false, false, false><<<dim3(n / 16, n / 16), dim3(16, 16)>>>(
-              x.get(), y.get(), z.get(), n, n, n);
+          project(x.get(), y.get(), z.get(), n, n, n);
         else
           blas(cublasSgemm(h, CUBLAS_OP_N, CUBLAS_OP_N, n, n, n, &one, y.get(),
                            n, x.get(), n, &zero, ref.get(), n));
