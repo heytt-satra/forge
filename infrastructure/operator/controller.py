@@ -4,14 +4,14 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
 SA = pathlib.Path('/var/run/secrets/kubernetes.io/serviceaccount')
-NAMES = {31328:('tiny',64),12835200:('small',2048),126352128:('large',8192)}
+NAMES = {31328:('tiny',64),12835200:('small',2048),126352128:('large',4096)}
 SECURITY = dict(allowPrivilegeEscalation=False,readOnlyRootFilesystem=True,
                 capabilities={'drop':['ALL']})
 
 def render(resource, image):
     meta,s = resource['metadata'],resource['spec']
     t,m,g,d = s['training'],s['model'],s['resources'],s['dataset']
-    if m['precision']!='fp32' or g['gpus']!=1 or m['parameters'] not in NAMES:
+    if m['precision'] not in ('fp32','fp16','bf16') or g['gpus']!=1 or m['parameters'] not in NAMES:
         raise ValueError('unsupported shape, precision or GPU count')
     name,mb = NAMES[m['parameters']]
     source = re.fullmatch(r'pvc://forge-datasets/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})',d['uri'])
@@ -25,7 +25,9 @@ def render(resource, image):
           '--rate',str(t['learningRate']),'--interval',str(t['checkpointInterval'])]
     container = dict(name='train',image=image,imagePullPolicy='IfNotPresent',
         command=['python3','infrastructure/operator/run.py'],args=args,
-        securityContext=SECURITY,env=[{'name':'FORGE_MB','value':str(mb)}],
+        securityContext=SECURITY,env=[{'name':'FORGE_MB','value':str(mb)},
+            {'name':'FORGE_PRECISION','value':m['precision']},
+            {'name':'FORGE_RECOMPUTE','value':'1'}],
         resources={'limits':{'nvidia.com/gpu':1,'memory':g['memory'],'cpu':'4'},
                    'requests':{'nvidia.com/gpu':1,'memory':g['memory'],'cpu':'1'}},
         volumeMounts=[dict(name='data',mountPath='/datasets',readOnly=True),
@@ -41,7 +43,8 @@ def render(resource, image):
         spec=dict(backoffLimit=2,template=dict(spec=pod)))
 
 class Client:
-    def __init__(self):
+    def __init__(self, endpoint='https://kubernetes.default.svc'):
+        self.endpoint=endpoint
         self.ctx=ssl.create_default_context(cafile=str(SA/'ca.crt'))
         ns=(SA/'namespace').read_text().strip()
         self.resources='/apis/forge.ai/v1alpha1/namespaces/'+ns+'/trainingjobs'
@@ -49,7 +52,7 @@ class Client:
 
     def request(self, path, method='GET', data=None):
         content_type='application/merge-patch+json' if method=='PATCH' else 'application/json'
-        req=Request('https://kubernetes.default.svc'+path,method=method,
+        req=Request(self.endpoint+path,method=method,
             data=None if data is None else json.dumps(data).encode(),
             headers={'Authorization':'Bearer '+(SA/'token').read_text().strip(),'Content-Type':content_type})
         with urlopen(req,context=self.ctx,timeout=10) as response:

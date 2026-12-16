@@ -5,6 +5,7 @@ run=$(mktemp -d runs/ci-XXXXXXXX)
 make gateway ui primitives
 go test -race ./control-plane
 python3 tests/operator_test.py
+if [[ -n "${KUBEBUILDER_ASSETS:-}" ]]; then python3 tests/kubernetes.py; fi
 make prepare RUN="$run"
 ./build/forge train "$run" | tee "$run/curve.jsonl"
 python3 tests/reference.py "$run" --curve "$run/curve.jsonl"

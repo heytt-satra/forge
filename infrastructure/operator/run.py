@@ -1,4 +1,4 @@
-"""Launch one supported FP32 training job from a mounted, immutable source."""
+"""Launch one supported CUDA training job from a mounted, immutable source."""
 import argparse, hashlib, os, pathlib, subprocess, sys
 
 p = argparse.ArgumentParser()
